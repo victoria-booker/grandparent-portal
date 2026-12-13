@@ -3,7 +3,10 @@ import { createReadStream, createWriteStream, mkdirSync } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
 import { once } from 'node:events';
 import { dirname, join } from 'node:path';
+import { albumDownload } from './album-download.mjs';
 import { accessRoutes, getSession, json, openDatabase } from './access.mjs';
+import { isJpeg, photoMime, videoMime } from './media-types.mjs';
+import { initMailbox, mailboxRoute } from './mailbox.mjs';
 import { initTravel, savedPlace, travelRoutes } from './travel.mjs';
 
 const maxPhotoBytes = 12 * 1024 * 1024;
@@ -17,21 +20,6 @@ class Rejected extends Error {
     super(message);
     this.status = status;
   }
-}
-
-function videoMime(bytes) {
-  if (bytes.length >= 12 && bytes.toString('ascii', 4, 8) === 'ftyp') {
-    return bytes.toString('ascii', 8, 12) === 'qt  ' ? 'video/quicktime' : 'video/mp4';
-  }
-  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return 'video/webm';
-}
-
-const isJpeg = bytes => bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
-
-function photoMime(bytes) {
-  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg';
-  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
-  if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
 }
 
 export function photoApi(path, { https = false, cookiePath = '/', ...mapOptions } = {}) {
@@ -55,7 +43,25 @@ export function photoApi(path, { https = false, cookiePath = '/', ...mapOptions 
     if (!columns.includes('kind')) db.exec("ALTER TABLE photos ADD COLUMN kind TEXT NOT NULL DEFAULT 'photo'");
     if (!columns.includes('thumb')) db.exec('ALTER TABLE photos ADD COLUMN thumb BLOB');
     if (!columns.includes('place_id')) db.exec('ALTER TABLE photos ADD COLUMN place_id TEXT');
+    const profileCols = db.prepare('PRAGMA table_info(profile_settings)').all().map(c => c.name);
+    if (profileCols.length && !profileCols.includes('display_name')) {
+      db.exec("ALTER TABLE profile_settings ADD COLUMN display_name TEXT NOT NULL DEFAULT ''");
+    }
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS profile_settings (
+      profile TEXT PRIMARY KEY CHECK (profile IN ('v', 'c')),
+      whatsapp TEXT NOT NULL DEFAULT '',
+      display_name TEXT NOT NULL DEFAULT ''
+    );
+    INSERT OR IGNORE INTO profile_settings (profile) VALUES ('v'), ('c');
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL DEFAULT ''
+    );
+    INSERT OR IGNORE INTO app_settings (key) VALUES ('whatsapp');
+    `);
     initTravel(db);
+    initMailbox(db);
     return db;
   }
   // Videos are too large to hold in memory, so they live as files beside the database.
@@ -216,9 +222,61 @@ export function photoApi(path, { https = false, cookiePath = '/', ...mapOptions 
     }
     const session = getSession(connection(), req);
     if (!session) return json(res, 401, { error: 'Sign in or pair this tablet first.' });
+    if (url.pathname === '/api/album-download') {
+      return albumDownload(connection(), req, res, session, mediaDir);
+    }
     if (url.pathname === '/api/travel' || url.pathname.startsWith('/api/admin/travel/')) {
       return travel(connection(), req, res, url, session);
     }
+    if (url.pathname === '/api/mailbox' || url.pathname.startsWith('/api/mailbox/') || url.pathname === '/api/admin/mailbox') {
+      return mailboxRoute(connection(), req, res, url, session, join(mediaDir, 'mailbox'));
+    }
+
+    // Family settings
+    if (url.pathname === '/api/settings' && req.method === 'GET') {
+      if (session.role !== 'tablet') return json(res, 403, { error: 'Tablet access only.' });
+      const db = connection();
+      const wa = db.prepare("SELECT value FROM app_settings WHERE key = 'whatsapp'").get();
+      const profile = db.prepare('SELECT display_name FROM profile_settings WHERE profile = ?').get(session.subject);
+      return json(res, 200, { whatsapp: wa?.value || '', displayName: profile?.display_name || '' });
+    }
+    if (url.pathname === '/api/admin/settings' && req.method === 'GET') {
+      if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+      const db = connection();
+      const wa = db.prepare("SELECT value FROM app_settings WHERE key = 'whatsapp'").get();
+      const profiles = db.prepare('SELECT profile, display_name FROM profile_settings ORDER BY profile').all();
+      return json(res, 200, { whatsapp: wa?.value || '', profiles });
+    }
+    if (url.pathname === '/api/admin/settings' && req.method === 'POST') {
+      if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+      if (req.headers['x-bookers-upload'] !== '1' || !req.headers['content-type']?.startsWith('application/json')) {
+        return json(res, 400, { error: 'Use the admin settings form.' });
+      }
+      let body = '';
+      let overflow = false;
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        body += chunk;
+        if (body.length > 4096) { overflow = true; break; }
+      }
+      if (overflow) { req.resume(); return json(res, 413, { error: 'Request too large.' }); }
+      let input;
+      try { input = JSON.parse(body); } catch { return json(res, 400, { error: 'Invalid request.' }); }
+      const db = connection();
+      if (input?.whatsapp !== undefined) {
+        const whatsapp = String(input.whatsapp).replace(/[^0-9+]/g, '').slice(0, 20);
+        db.prepare("UPDATE app_settings SET value = ? WHERE key = 'whatsapp'").run(whatsapp);
+      }
+      if (input?.profile && input?.displayName !== undefined) {
+        const p = input.profile;
+        if (!['v', 'c'].includes(p)) return json(res, 400, { error: 'Invalid profile.' });
+        const displayName = String(input.displayName).trim().slice(0, 40);
+        db.prepare('UPDATE profile_settings SET display_name = ? WHERE profile = ?').run(displayName, p);
+      }
+      const wa = db.prepare("SELECT value FROM app_settings WHERE key = 'whatsapp'").get();
+      const profs = db.prepare('SELECT profile, display_name FROM profile_settings ORDER BY profile').all();
+      return json(res, 200, { whatsapp: wa?.value || '', profiles: profs });
+    }
+
     const profile = url.searchParams.get('granny');
     if (url.pathname === '/api/photos' || url.pathname.startsWith('/api/photos/')) {
       if (session.role !== 'admin' && (session.role !== 'tablet' || session.subject !== profile)) {

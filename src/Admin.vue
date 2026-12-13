@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ArrowLeft, ArrowRight, ImagePlus, Images, Tablet, Video } from 'lucide-vue-next';
+import { ArrowLeft, ArrowRight, ImagePlus, Images, Mail, Tablet, Video } from 'lucide-vue-next';
 import { accessRequest } from './access';
 import { pagePath, sitePath } from './paths';
+import ComposeNote from './ComposeNote.vue';
 import PlacePicker from './PlacePicker.vue';
 import type { SavedPlace, TravelSettings } from './travels';
 import { travelRequest } from './travelApi';
+import { drawThumb, videoPoster } from './videoPoster';
 import './admin.css';
 
 const props = defineProps<{ account: string }>();
@@ -27,6 +29,7 @@ const videoTypes = ['video/mp4', 'video/quicktime', 'video/webm'];
 const maxPhotoMb = 12;
 const maxVideoMb = 150;
 const NEW_ALBUM = '__new__';
+const composingNote = pagePath === '/admin/note';
 const share = ref(pagePath === '/admin/share');
 const items = ref<Entry[]>([]);
 const recipients = ref(['c', 'v']);
@@ -37,6 +40,11 @@ const pairError = ref('');
 const pairing = ref(false);
 const paired = ref({ v: false, c: false });
 const unpairing = ref(false);
+const whatsappNumber = ref('');
+const nameV = ref('');
+const nameC = ref('');
+const familySaving = ref(false);
+const familyStatus = ref('');
 const asZ = ref(false);
 const caption = ref('');
 const albumChoice = ref('');
@@ -174,6 +182,45 @@ async function unpair(profile: 'v' | 'c') {
   }
 }
 
+interface FamilyResponse { whatsapp: string; profiles: { profile: string; display_name: string }[] }
+
+function applyFamily(data: FamilyResponse) {
+  whatsappNumber.value = data.whatsapp || '';
+  nameV.value = data.profiles?.find(p => p.profile === 'v')?.display_name ?? '';
+  nameC.value = data.profiles?.find(p => p.profile === 'c')?.display_name ?? '';
+}
+
+async function loadFamily() {
+  try {
+    const response = await fetch(sitePath('/api/admin/settings'));
+    if (!response.ok) throw new Error();
+    applyFamily(await response.json());
+  } catch { /* silent — settings just won't prefill */ }
+}
+
+async function saveFamily(payload: Record<string, string>) {
+  if (familySaving.value) return;
+  familySaving.value = true;
+  familyStatus.value = '';
+  try {
+    const response = await fetch(sitePath('/api/admin/settings'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bookers-Upload': '1' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || 'Could not save.');
+    }
+    applyFamily(await response.json());
+    familyStatus.value = 'Saved.';
+  } catch (failure) {
+    familyStatus.value = failure instanceof Error ? failure.message : 'Could not save.';
+  } finally {
+    familySaving.value = false;
+  }
+}
+
 // Pairing happens on the tablet, so the admin page re-checks while it is open.
 const pairingRefresh = window.setInterval(() => {
   if (!document.hidden) void loadPairing();
@@ -183,6 +230,7 @@ function refreshOnReturn() {
 }
 onMounted(() => {
   void loadPairing();
+  void loadFamily();
   document.addEventListener('visibilitychange', refreshOnReturn);
 });
 onUnmounted(() => {
@@ -196,49 +244,6 @@ async function signOut() {
     location.assign(sitePath('/admin'));
   } catch (failure) {
     pairError.value = failure instanceof Error ? failure.message : 'Could not sign out.';
-  }
-}
-
-// Small previews keep the tablet quick: the browser makes them while you share.
-const thumbEdge = 640;
-function drawThumb(source: CanvasImageSource, width: number, height: number) {
-  const scale = Math.min(1, thumbEdge / Math.max(width, height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(width * scale));
-  canvas.height = Math.max(1, Math.round(height * scale));
-  const context = canvas.getContext('2d');
-  if (!context) return Promise.resolve(null);
-  context.fillStyle = '#fff';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(source, 0, 0, canvas.width, canvas.height);
-  return new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.8));
-}
-
-// Best effort: some phones will not decode a video in the page, and the video can still be shared.
-async function videoPoster(url: string) {
-  const video = document.createElement('video');
-  video.muted = true;
-  video.playsInline = true;
-  video.preload = 'auto';
-  const ready = (event: 'loadeddata' | 'seeked') => new Promise<void>((resolve, reject) => {
-    const timer = window.setTimeout(() => reject(new Error('timeout')), 8000);
-    video.addEventListener(event, () => { window.clearTimeout(timer); resolve(); }, { once: true });
-    video.addEventListener('error', () => { window.clearTimeout(timer); reject(new Error('unplayable')); }, { once: true });
-  });
-  try {
-    const loaded = ready('loadeddata');
-    video.src = url;
-    await loaded;
-    const seeked = ready('seeked');
-    video.currentTime = Math.min(1, (video.duration || 2) / 2);
-    await seeked;
-    const thumb = await drawThumb(video, video.videoWidth, video.videoHeight);
-    return thumb ? { thumb, width: video.videoWidth, height: video.videoHeight } : null;
-  } catch {
-    return null;
-  } finally {
-    video.removeAttribute('src');
-    video.load();
   }
 }
 
@@ -514,7 +519,12 @@ async function publish() {
       <a :href="sitePath('/admin')">bookers.</a>
       <button class="admin-sign-out" type="button" @click="signOut">Sign out</button>
     </header>
-    <template v-if="share">
+    <template v-if="composingNote">
+      <a class="admin-back" :href="sitePath('/admin')"><ArrowLeft /> Back to admin</a>
+      <h1>Send a special message</h1>
+      <ComposeNote />
+    </template>
+    <template v-else-if="share">
       <a class="admin-back" :href="sitePath('/admin')"><ArrowLeft /> Back to admin</a>
       <h1>Share a memory</h1>
       <form class="share-form" @submit.prevent="publish">
@@ -565,6 +575,11 @@ async function publish() {
         <span class="share-icon"><Images /></span>
         <span class="share-copy"><strong>Share a memory</strong><small>Send a photo to Granny V or Granny C.</small></span>
         <ArrowRight class="share-arrow" />
+      </a>
+      <a class="share-card note-card" :href="sitePath('/admin/note')">
+        <span class="share-icon"><Mail aria-hidden="true" /></span>
+        <span class="share-copy"><strong>Send a special message</strong></span>
+        <ArrowRight class="share-arrow" aria-hidden="true" />
       </a>
       <section class="published" aria-labelledby="published-heading">
         <h2 id="published-heading">Shared memories</h2>
@@ -679,6 +694,26 @@ async function publish() {
           <code>{{ pairCode }}</code>
           <p>Enter this on her tablet within 15 minutes.</p>
         </div>
+      </section>
+
+      <section class="admin-previews family-section" aria-labelledby="family-heading">
+        <h2 id="family-heading">Family</h2>
+        <div class="family-member">
+          <h3>Granny V</h3>
+          <label>Display name <input v-model="nameV" type="text" placeholder="Granny" maxlength="40" @change="saveFamily({ profile: 'v', displayName: nameV })" /></label>
+          <p class="admin-hint">The greeting on her tablet, e.g. "Good morning, {{ nameV || 'Granny' }}!"</p>
+        </div>
+        <div class="family-member">
+          <h3>Granny C</h3>
+          <label>Display name <input v-model="nameC" type="text" placeholder="Granny" maxlength="40" @change="saveFamily({ profile: 'c', displayName: nameC })" /></label>
+          <p class="admin-hint">The greeting on her tablet, e.g. "Good morning, {{ nameC || 'Granny' }}!"</p>
+        </div>
+        <div class="family-member">
+          <h3>Call Z</h3>
+          <label>WhatsApp number <input v-model="whatsappNumber" type="tel" placeholder="15551234567" inputmode="tel" maxlength="20" @change="saveFamily({ whatsapp: whatsappNumber })" /></label>
+          <p class="admin-hint">Both tablets dial this number when Granny taps Call Z.</p>
+        </div>
+        <p v-if="familyStatus" class="admin-status" role="status">{{ familyStatus }}</p>
       </section>
     </template>
     <p v-if="pairError" class="admin-error" role="alert">{{ pairError }}</p>

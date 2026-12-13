@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ArrowRight, ChevronLeft, ChevronRight, House, Image, Mail, Map as MapIcon, MapPin, Moon, Play, Sun, Video } from 'lucide-vue-next';
+import { ArrowRight, Check, ChevronLeft, ChevronRight, Download, House, Image, Mail, Map as MapIcon, MapPin, Moon, Play, Sun, Video } from 'lucide-vue-next';
 import { departure, memories, photo, still, texas, thailand, travelDemoMemories } from './demo';
 
 import type { Memory } from './demo';
+import AlbumThumbnail from './AlbumThumbnail.vue';
 import MailboxLetter from './MailboxLetter.vue';
-import { mailboxRequest } from './mailboxApi';
+import { mailboxAttachmentPath, mailboxRequest } from './mailboxApi';
 import type { MailboxNote } from './mailboxApi';
 import { sitePath } from './paths';
 import { currentTravelPlace, groupTravelMemories } from './travels';
@@ -24,6 +25,8 @@ const now = ref(new Date());
 const featured = ref(fullPortraitPreview ? samplePortrait : 0);
 const dialog = ref<HTMLDialogElement>();
 const notice = ref<'Mailbox' | 'Call Z'>('Mailbox');
+const whatsappNumber = ref('');
+const displayName = ref('');
 const notes = ref<MailboxNote[]>([]);
 const mailboxLoading = ref(false);
 const mailboxError = ref('');
@@ -31,6 +34,9 @@ const unreadNotes = computed(() => notes.value.filter(note => !note.read).length
 const mailboxProfile = grannyC ? 'c' : 'v';
 const mailboxPath = `/api/mailbox?granny=${mailboxProfile}`;
 const openedNotes = ref<number[]>([]);
+const mailboxPageSize = 10;
+const visibleNoteCount = ref(mailboxPageSize);
+const visibleNotes = computed(() => notes.value.slice(0, visibleNoteCount.value));
 const acknowledgedNotes = new Set<number>();
 
 const beforeDeparture = computed(() => +now.value < departure);
@@ -41,12 +47,14 @@ const clock = computed(() => new Intl.DateTimeFormat('en-US', {
 const hour = computed(() => Number(new Intl.DateTimeFormat('en-GB', {
   timeZone: zone.value, hour: 'numeric', hourCycle: 'h23',
 }).format(now.value)));
+const grannyName = computed(() => displayName.value || 'Granny');
 const greeting = computed(() => {
-  if (hour.value < 6 || hour.value >= 20) return 'Good night, Granny!';
-  if (hour.value < 12) return 'Good morning, Granny!';
-  return 'Hey, Granny!';
+  if (hour.value < 6 || hour.value >= 20) return `Good night, ${grannyName.value}!`;
+  if (hour.value < 12) return `Good morning, ${grannyName.value}!`;
+  return `Hey, ${grannyName.value}!`;
 });
 const night = computed(() => hour.value < 6 || hour.value >= 18);
+const callQuietHours = computed(() => hour.value >= 22 || hour.value < 7);
 const dayPart = computed(() => night.value ? 'night' : hour.value < 12 ? 'morning' : 'afternoon');
 const weekday = computed(() => new Intl.DateTimeFormat('en-US', {
   timeZone: zone.value, weekday: 'long',
@@ -69,7 +77,21 @@ const uploads = ref<Memory[]>([]);
 // The home screen rotates photos only; videos live in the Family Album.
 const photoUploads = computed(() => uploads.value.filter(memory => memory.kind !== 'video'));
 const familyMemories = computed(() => [...photoUploads.value, ...memories]);
-const libraryMemories = computed(() => [...uploads.value, ...memories]);
+const specialMemories = computed<Memory[]>(() => notes.value.flatMap(note =>
+  note.attachments.map(attachment => ({
+    album: 'Special Memories',
+    caption: note.subject || 'Special message',
+    sender: note.sender,
+    created: note.created,
+    image: mailboxAttachmentPath(attachment.id, mailboxProfile),
+    alt: attachment.name,
+    kind: attachment.mime.startsWith('video/') ? 'video' : 'photo',
+  })),
+));
+const libraryMemories = computed(() => [
+  ...[...uploads.value, ...specialMemories.value].sort((a, b) => (b.created ?? '').localeCompare(a.created ?? '')),
+  ...memories,
+]);
 // Small preview for grids and strips. A video with no preview gets a plain tile.
 const hero = computed(() => familyMemories.value[featured.value] ?? memories[0]);
 const fullPortrait = computed(() => fullPortraitPreview && hero.value.orientation === 'portrait');
@@ -183,6 +205,8 @@ async function openTravelMap(current = false) {
   }
 }
 const openAlbumKey = ref('');
+const selectingPhotos = ref(false);
+const selectedPhotos = ref(new Set<string>());
 const viewerImage = ref('');
 const viewer = ref<HTMLDialogElement>();
 const albums = computed<Album[]>(() => {
@@ -197,10 +221,36 @@ const albums = computed<Album[]>(() => {
     album.memories.push(memory);
     named.set(key, album);
   }
-  return [{ key: '', title: 'All memories', memories: libraryMemories.value }, ...named.values()];
+  const special = named.get('special memories');
+  const rest = [...named.values()].filter(a => a !== special);
+  return [...(special ? [special] : []), { key: '', title: 'All memories', memories: libraryMemories.value }, ...rest];
 });
+function albumCover(album: Album) {
+  return album.memories.find(memory => still(memory)) ?? album.memories[0];
+}
 const currentAlbum = computed(() => albums.value.find(album => album.key === openAlbumKey.value) ?? albums.value[0]);
 const collectionMemories = computed(() => isTravelView.value ? selectedPlace.value?.memories ?? [] : currentAlbum.value.memories);
+const albumDownloadItems = computed(() => selectingPhotos.value
+  ? currentAlbum.value.memories.filter(memory => memory.kind !== 'video' && selectedPhotos.value.has(memory.image))
+  : currentAlbum.value.memories);
+const albumHasPhotos = computed(() => currentAlbum.value.memories.some(memory => memory.kind !== 'video'));
+
+function clearPhotoSelection() {
+  selectingPhotos.value = false;
+  selectedPhotos.value.clear();
+}
+watch(view, clearPhotoSelection);
+
+function chooseAlbumMemory(memory: Memory) {
+  if (!selectingPhotos.value) {
+    void openViewer(memory.image);
+  } else if (selectedPhotos.value.has(memory.image)) {
+    selectedPhotos.value.delete(memory.image);
+  } else {
+    selectedPhotos.value.add(memory.image);
+  }
+}
+
 const collectionTitle = computed(() => {
   if (view.value === 'albums') return 'Family Album';
   if (view.value === 'travels') return 'Our Travels';
@@ -212,6 +262,14 @@ const collectionTitle = computed(() => {
 // The viewer follows the photo itself, so new uploads arriving don't change what is on screen.
 const viewerIndex = computed(() => collectionMemories.value.findIndex(memory => memory.image === viewerImage.value));
 const viewed = computed(() => collectionMemories.value[viewerIndex.value]);
+const viewerDownload = computed(() => {
+  const memory = viewed.value;
+  if (!memory) return { href: '', name: '' };
+  const url = photo(memory.image);
+  return memory.image.startsWith('/api/mailbox/attachments/')
+    ? { href: url + '&download=1', name: memory.alt }
+    : { href: url, name: '' };
+});
 function countLabel(items: Memory[]) {
   const videos = items.filter(memory => memory.kind === 'video').length;
   if (videos === 0) return `${items.length} ${items.length === 1 ? 'photo' : 'photos'}`;
@@ -227,6 +285,7 @@ function retryVideo() {
 }
 
 function showAlbum(key: string) {
+  clearPhotoSelection();
   openAlbumKey.value = key;
   view.value = 'album';
 }
@@ -412,6 +471,26 @@ async function openMessage(note: MailboxNote) {
   }
 }
 
+async function loadSettings() {
+  try {
+    const response = await fetch(sitePath('/api/settings'), { signal: feedRequest.signal });
+    if (response.ok) {
+      const data = await response.json();
+      whatsappNumber.value = data.whatsapp || '';
+      displayName.value = data.displayName || '';
+    }
+  } catch { /* keep whatever we have */ }
+}
+
+function callZ() {
+  if (whatsappNumber.value) {
+    window.open(`https://wa.me/${whatsappNumber.value}`, '_blank', 'noopener');
+  } else {
+    notice.value = 'Call Z';
+    dialog.value?.showModal();
+  }
+}
+
 function refreshDashboard() {
   void refreshFamilyPhotos();
   void refreshMailbox();
@@ -420,12 +499,14 @@ function refreshDashboard() {
 function showNotice(title: typeof notice.value) {
   notice.value = title;
   openedNotes.value = [];
+  visibleNoteCount.value = mailboxPageSize;
   dialog.value?.showModal();
   if (title === 'Mailbox') void refreshMailbox();
 }
 
 onMounted(() => {
   if (travelDemo) void openTravelMap();
+  void loadSettings();
   refreshDashboard();
   feedTimer = window.setInterval(refreshDashboard, 10000);
   document.addEventListener('visibilitychange', refreshDashboard);
@@ -465,7 +546,7 @@ onUnmounted(() => {
       </nav>
       <div class="call-station">
         <img :src="photo('z')" alt="Sample portrait of Z" />
-        <button @click="showNotice('Call Z')"><Video /> Call Z</button>
+        <button :disabled="callQuietHours" :title="callQuietHours ? 'Available after 7 AM' : ''" @click="callZ()"><Video /> Call Z</button>
       </div>
     </aside>
 
@@ -547,25 +628,63 @@ onUnmounted(() => {
         :current="defaultCurrent" :settings="travelSettings" @find="openTravelMap(true)" @select="openPlaceKey = $event"
         @gallery="view = 'travel-gallery'" @memory="openViewer" />
       <div v-else class="album-body">
-        <ul v-if="view === 'albums'" class="album-cards" aria-label="Albums">
-          <li v-for="album in albums" :key="album.key">
-            <button @click="showAlbum(album.key)">
-              <span class="cover"><img v-if="still(album.memories[0])" :src="photo(still(album.memories[0]))" alt="" loading="lazy" /></span>
-              <strong>{{ album.title }}</strong>
-              <span class="count">{{ countLabel(album.memories) }}</span>
-            </button>
-          </li>
-        </ul>
+        <div v-if="view === 'albums'">
+          <ul class="album-cards album-featured" aria-label="Featured albums">
+            <li v-for="album in albums.slice(0, 2)" :key="album.key">
+              <button @click="showAlbum(album.key)">
+                <span class="cover">
+                  <AlbumThumbnail :memory="albumCover(album)" decorative />
+                  <span v-if="albumCover(album)?.kind === 'video'" class="play-badge" aria-hidden="true"><Play /></span>
+                </span>
+                <strong>{{ album.title }}</strong>
+                <span class="count">{{ countLabel(album.memories) }}</span>
+              </button>
+            </li>
+          </ul>
+          <ul v-if="albums.length > 2" class="album-cards album-rest" aria-label="More albums">
+            <li v-for="album in albums.slice(2)" :key="album.key">
+              <button @click="showAlbum(album.key)">
+                <span class="cover">
+                  <AlbumThumbnail :memory="albumCover(album)" decorative />
+                  <span v-if="albumCover(album)?.kind === 'video'" class="play-badge" aria-hidden="true"><Play /></span>
+                </span>
+                <strong>{{ album.title }}</strong>
+                <span class="count">{{ countLabel(album.memories) }}</span>
+              </button>
+            </li>
+          </ul>
+        </div>
         <template v-else>
           <div v-if="view === 'travel-gallery'" class="travel-gallery-nav">
             <button class="back-link" @click="openTravelMap()"><ChevronLeft /> Back to map</button>
             <a href="#albums" @click.prevent="view = 'albums'">Browse all albums</a>
           </div>
-          <button v-else class="back-link" @click="view = 'albums'"><ChevronLeft /> All albums</button>
+          <div v-else class="album-toolbar">
+            <button class="back-link" @click="view = 'albums'"><ChevronLeft /> All albums</button>
+            <div class="album-download-actions">
+              <button v-if="selectingPhotos" type="button" @click="clearPhotoSelection">Cancel selection</button>
+              <button v-else-if="albumHasPhotos" type="button" @click="selectingPhotos = true">Select photos</button>
+              <form :action="sitePath('/api/album-download')" method="post">
+                <input type="hidden" name="granny" :value="mailboxProfile" />
+                <input type="hidden" name="album" :value="currentAlbum.title + (selectingPhotos ? ' selected photos' : '')" />
+                <input v-for="item in albumDownloadItems" :key="item.image" type="hidden" name="item" :value="item.image" />
+                <button type="submit" :disabled="!albumDownloadItems.length">
+                  <Download aria-hidden="true" />
+                  {{ selectingPhotos ? 'Download selected (' + albumDownloadItems.length + ')' : 'Download album' }}
+                </button>
+              </form>
+            </div>
+          </div>
           <ul class="album-grid" :aria-label="collectionTitle">
             <li v-for="memory in collectionMemories" :key="memory.image">
-              <button :aria-label="`Open ${memory.kind === 'video' ? 'video' : 'photo'}: ${memory.caption}`" @click="openViewer(memory.image)">
-                <img v-if="still(memory)" :src="photo(still(memory))" :alt="memory.alt" loading="lazy" />
+              <button :aria-label="`${selectingPhotos && memory.kind !== 'video' ? 'Select' : 'Open'} ${memory.kind === 'video' ? 'video' : 'photo'}: ${memory.caption}`"
+                :disabled="selectingPhotos && memory.kind === 'video'"
+                :aria-pressed="selectingPhotos && memory.kind !== 'video' ? selectedPhotos.has(memory.image) : undefined"
+                @click="chooseAlbumMemory(memory)">
+                <AlbumThumbnail :memory="memory" />
+                <span v-if="selectingPhotos && memory.kind !== 'video'" class="album-select-mark" aria-hidden="true">
+                  <Check v-if="selectedPhotos.has(memory.image)" />
+                </span>
                 <span v-if="memory.kind === 'video'" class="play-badge" aria-hidden="true"><Play /></span>
               </button>
             </li>
@@ -597,6 +716,9 @@ onUnmounted(() => {
         <footer>
           <strong>{{ viewed.caption }}</strong>
           <span>{{ viewed.sender }} · {{ memoryDate(viewed) }}<template v-if="viewed.location"> · {{ viewed.location }}</template></span>
+          <a class="viewer-download" :href="viewerDownload.href" :download="viewerDownload.name">
+            <Download aria-hidden="true" /> {{ viewed.kind === 'video' ? 'Download video' : 'Download photo' }}
+          </a>
         </footer>
       </template>
     </dialog>
@@ -609,13 +731,16 @@ onUnmounted(() => {
         <p v-else-if="mailboxLoading && !notes.length" role="status">Opening your mailbox…</p>
         <p v-else-if="!notes.length">No notes yet.</p>
         <ul v-if="notes.length" class="mailbox-notes" aria-label="Notes from your family">
-          <li v-for="note in notes" :key="note.id">
+          <li v-for="note in visibleNotes" :key="note.id">
             <MailboxLetter :note="note" :profile="mailboxProfile" :opened="openedNotes.includes(note.id)"
               @open="openMessage(note)" />
           </li>
+          <li v-if="visibleNoteCount < notes.length">
+            <button type="button" @click="visibleNoteCount += mailboxPageSize">Older messages</button>
+          </li>
         </ul>
       </template>
-      <p v-else>Calling is simulated in this preview.</p>
+      <p v-else>Calling hasn't been set up yet. Ask your family to add a WhatsApp number in the admin settings.</p>
       <form method="dialog"><button autofocus>Close</button></form>
     </dialog>
 

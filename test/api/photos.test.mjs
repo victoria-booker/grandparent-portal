@@ -3,12 +3,16 @@ import { existsSync, readdirSync } from 'node:fs';
 import { request } from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import {
-  adminHeaders, createOldSchemaDatabase, fakeJpeg, fakeMp4, fakeWebm, feed, listAdmin, pairTablet, post,
+  adminHeaders, createOldSchemaDatabase, fakeJpeg, fakeMp4, fakeWebm, feed, listAdmin, pairTablet,
   signInAdmin, startApp, uploadPhoto, uploadVideo,
 } from '../helpers/server.mjs';
 
 const get = (app, path, cookie, headers = {}) => fetch(app.url + path, { headers: { ...(cookie ? { cookie } : {}), ...headers } });
 const del = (app, id, headers) => fetch(`${app.url}/api/admin/photos/${id}`, { method: 'DELETE', headers });
+const postSettings = (app, cookie, body) => fetch(`${app.url}/api/admin/settings`, {
+  method: 'POST', headers: { 'content-type': 'application/json', 'x-bookers-upload': '1', cookie },
+  body: JSON.stringify(body),
+});
 
 /** Sends a request whose body is smaller than its Content-Length, so we can test size limits without a huge upload. */
 function claimLength(app, path, cookie, length) {
@@ -283,5 +287,72 @@ describe('upgrading an older database', () => {
     await uploadPhoto(app, admin, { caption: 'New one' });
     const captions = (await feed(app, tab, 'v')).map(item => item.caption).sort();
     assert.deepEqual(captions, ['Christmas Fun!', 'New one']);
+  });
+});
+
+describe('Family settings', () => {
+  let app, adminCookie, tabletCookie;
+
+  before(async () => {
+    app = await startApp();
+    adminCookie = await signInAdmin(app, app.code);
+    tabletCookie = await pairTablet(app, adminCookie, 'v');
+  });
+  after(() => app?.stop());
+
+  it('returns empty settings by default', async () => {
+    const response = await fetch(`${app.url}/api/admin/settings`, { headers: adminHeaders(adminCookie) });
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.whatsapp, '');
+    assert.equal(data.profiles.length, 2);
+    assert.equal(data.profiles.find(p => p.profile === 'v').display_name, '');
+  });
+
+  it('saves a whatsapp number', async () => {
+    const response = await postSettings(app, adminCookie, { whatsapp: '+15551234567' });
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.whatsapp, '+15551234567');
+  });
+
+  it('strips non-numeric characters except +', async () => {
+    const response = await postSettings(app, adminCookie, { whatsapp: '(555) 987-6543' });
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.whatsapp, '5559876543');
+  });
+
+  it('saves a display name for a profile', async () => {
+    const response = await postSettings(app, adminCookie, { profile: 'v', displayName: 'Nana V' });
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.profiles.find(p => p.profile === 'v').display_name, 'Nana V');
+  });
+
+  it('rejects an invalid profile for display name', async () => {
+    const response = await postSettings(app, adminCookie, { profile: 'x', displayName: 'Test' });
+    assert.equal(response.status, 400);
+  });
+
+  it('denies tablet access to admin settings', async () => {
+    const response = await fetch(`${app.url}/api/admin/settings`, { headers: { cookie: tabletCookie } });
+    assert.equal(response.status, 403);
+  });
+
+  it('serves settings to the paired tablet', async () => {
+    await postSettings(app, adminCookie, { whatsapp: '+15551234567' });
+    const response = await fetch(`${app.url}/api/settings`, { headers: { cookie: tabletCookie } });
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.whatsapp, '+15551234567');
+    assert.equal(data.displayName, 'Nana V');
+  });
+
+  it('clears the number when empty string is saved', async () => {
+    await postSettings(app, adminCookie, { whatsapp: '' });
+    const response = await fetch(`${app.url}/api/settings`, { headers: { cookie: tabletCookie } });
+    const data = await response.json();
+    assert.equal(data.whatsapp, '');
   });
 });

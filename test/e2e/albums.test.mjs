@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { chromePath, launchBrowser, sleep, viewports, waitFor } from '../helpers/browser.mjs';
 import { fakeJpeg, fakeMp4, pairTablet, signInAdmin, startApp, uploadPhoto, uploadVideo } from '../helpers/server.mjs';
@@ -51,6 +52,32 @@ describe('the Family Album on the tablet', { skip: !chromePath && 'Chrome not fo
     assert.equal((await gridLabels()).length, 3);
   });
 
+  it('downloads selected photos and a full album as ZIP files', async () => {
+    const directory = join(app.dir, 'downloads');
+    mkdirSync(directory);
+    await tablet.cdp('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: directory });
+
+    async function download(label, filename, expected, excluded = []) {
+      await tablet.click(label);
+      const path = join(directory, filename);
+      await waitFor(() => existsSync(path), { message: filename });
+      const bytes = readFileSync(path);
+      assert.equal(bytes.readUInt32LE(), 0x04034b50);
+      assert.equal(bytes.readUInt32LE(bytes.length - 22), 0x06054b50);
+      assert.equal(bytes.readUInt16LE(bytes.length - 12), expected.length);
+      for (const name of expected) assert(bytes.includes(Buffer.from(name)), name);
+      for (const name of excluded) assert(!bytes.includes(Buffer.from(name)), name);
+    }
+
+    await tablet.click('Select photos');
+    await tablet.click('Select photo: Pool splash');
+    assert.equal(await tablet.ev("document.querySelector('[aria-label=\"Select photo: Pool splash\"]').getAttribute('aria-pressed')"), 'true');
+    await download('Download selected (1)', 'Family adventures selected photos.zip',
+      ['Pool splash.jpg'], ['Sunset walk.jpg', 'Splash clip.mp4']);
+    await tablet.click('Cancel selection');
+    await download('Download album', 'Family adventures.zip', ['Sunset walk.jpg', 'Pool splash.jpg', 'Splash clip.mp4']);
+  });
+
   it('marks videos with a play badge', async () => {
     assert.equal(await tablet.ev(`document.querySelectorAll('.album-grid .play-badge').length`), 1);
     assert.ok((await gridLabels()).some(label => label.startsWith('Open video:')));
@@ -58,6 +85,11 @@ describe('the Family Album on the tablet', { skip: !chromePath && 'Chrome not fo
 
   it('opens a photo full-screen with its details and focuses Back', async () => {
     await tablet.click('Open photo: Pool splash');
+    assert(await tablet.hasButton('Download photo'));
+    assert(await tablet.ev(`(() => {
+      const download = document.querySelector('.viewer-download');
+      return download.hasAttribute('download') && download.href === document.querySelector('.viewer-media img').src;
+    })()`));
     await waitFor(() => tablet.ev(`document.querySelector('dialog.viewer').open`), { message: 'the viewer to open' });
     const viewer = await tablet.ev(`document.querySelector('dialog.viewer').innerText`);
     assert.match(viewer, /Pool splash/);
