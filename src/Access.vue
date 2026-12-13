@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted, ref } from 'vue';
+import { defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue';
 import { accessRequest } from './access';
 import type { Session } from './access';
 import { pagePath, sitePath } from './paths';
@@ -18,6 +18,26 @@ const password = ref('');
 const code = ref('');
 const error = ref('');
 const busy = ref(false);
+const unpaired = ref(false);
+let pairedCheck: number;
+
+// A tablet that was unpaired from the admin page should drop back to the pairing form.
+async function checkStillPaired() {
+  if (adminPage || session.value?.role !== 'tablet') return;
+  try {
+    const response = await fetch(sitePath('/api/session'));
+    if (!response.ok) return;
+    if (!(await response.json())) {
+      session.value = null;
+      unpaired.value = true;
+    }
+  } catch {
+    // Keep the current screen if the check fails; the next check will try again.
+  }
+}
+function checkWhenVisible() {
+  if (!document.hidden) void checkStillPaired();
+}
 
 async function loadSession() {
   loadFailed.value = false;
@@ -31,7 +51,15 @@ async function loadSession() {
     loaded.value = true;
   }
 }
-onMounted(loadSession);
+onMounted(() => {
+  void loadSession();
+  pairedCheck = window.setInterval(checkWhenVisible, 30_000);
+  document.addEventListener('visibilitychange', checkWhenVisible);
+});
+onUnmounted(() => {
+  window.clearInterval(pairedCheck);
+  document.removeEventListener('visibilitychange', checkWhenVisible);
+});
 
 async function submit() {
   if (busy.value) return;
@@ -63,7 +91,8 @@ async function submit() {
       <button class="admin-primary" type="button" @click="loadSession">Try again</button>
     </template>
     <template v-else>
-      <h1>{{ adminPage ? activating ? 'Set up your account' : 'Admin sign-in' : 'Pair this tablet' }}</h1>
+      <h1>{{ adminPage ? activating ? 'Set up your account' : 'Admin sign-in' : unpaired ? 'Re-pair this tablet' : 'Pair this tablet' }}</h1>
+      <p v-if="unpaired && !adminPage" role="status">This tablet is no longer paired. Enter the new pairing code we sent you.</p>
       <form class="share-form" @submit.prevent="submit">
         <label v-if="adminPage && !activating">Name
           <select v-model="name" autocomplete="username"><option>Victoria</option><option>Bobby</option></select>

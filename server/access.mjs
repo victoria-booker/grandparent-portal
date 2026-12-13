@@ -6,6 +6,10 @@ import { promisify } from 'node:util';
 
 const derive = promisify(scrypt);
 const day = 24 * 60 * 60 * 1000;
+// Tablets stay paired until an admin unpairs them. Browsers cap cookies near 400 days,
+// so the cookie is renewed whenever the tablet checks in (see GET /api/session).
+const neverExpires = 253402300799000;
+const tabletCookieSeconds = 400 * day / 1000;
 const cookie = 'bookers_session';
 const admins = ['Victoria', 'Bobby'];
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -18,6 +22,7 @@ export function openDatabase(path) {
     CREATE TABLE IF NOT EXISTS admins (name TEXT PRIMARY KEY, salt TEXT NOT NULL, password TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS access_codes (hash TEXT PRIMARY KEY, role TEXT NOT NULL, subject TEXT NOT NULL, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, role TEXT NOT NULL, subject TEXT NOT NULL, expires INTEGER NOT NULL);
+    UPDATE sessions SET expires = ${neverExpires} WHERE role = 'tablet';
   `);
   return db;
 }
@@ -52,8 +57,18 @@ function redeem(db, code, role) {
     .get(digest(code.trim().toUpperCase()), role, Date.now());
 }
 
+export function pairedTablets(db) {
+  const rows = db.prepare("SELECT DISTINCT subject FROM sessions WHERE role = 'tablet' AND expires > ?").all(Date.now());
+  const paired = new Set(rows.map(row => row.subject));
+  return { v: paired.has('v'), c: paired.has('c') };
+}
+
+function sessionToken(req) {
+  return (req.headers.cookie ?? '').match(/(?:^|;\s*)bookers_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+}
+
 function sessionHash(req) {
-  const token = (req.headers.cookie ?? '').match(/(?:^|;\s*)bookers_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+  const token = sessionToken(req);
   return token ? digest(token) : '';
 }
 
@@ -68,10 +83,11 @@ function writeCookie(req, res, value, age, { https, cookiePath }) {
 
 function startSession(db, req, res, role, subject, options) {
   const token = randomBytes(32).toString('hex');
-  const lifetime = (role === 'tablet' ? 365 : 30) * day;
+  const tablet = role === 'tablet';
   db.prepare('DELETE FROM sessions WHERE hash = ? OR expires <= ?').run(sessionHash(req), Date.now());
-  db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run(digest(token), role, subject, Date.now() + lifetime);
-  writeCookie(req, res, token, lifetime / 1000, options);
+  db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)')
+    .run(digest(token), role, subject, tablet ? neverExpires : Date.now() + 30 * day);
+  writeCookie(req, res, token, tablet ? tabletCookieSeconds : 30 * day / 1000, options);
   return { role, subject };
 }
 
@@ -101,7 +117,13 @@ export function accessRoutes(options) {
   const attempts = new Map();
   return async (db, req, res, pathname) => {
     if (pathname === '/api/session' && req.method === 'GET') {
-      return json(res, 200, getSession(db, req) ?? null);
+      const current = getSession(db, req);
+      if (current?.role === 'tablet') writeCookie(req, res, sessionToken(req), tabletCookieSeconds, options);
+      return json(res, 200, current ?? null);
+    }
+    if (pathname === '/api/session/tablets' && req.method === 'GET') {
+      if (getSession(db, req)?.role !== 'admin') return json(res, 403, { error: 'Sign in as an administrator first.' });
+      return json(res, 200, pairedTablets(db));
     }
     if (req.method !== 'POST' || req.headers['x-bookers-action'] !== '1' ||
         !req.headers['content-type']?.startsWith('application/json')) {
@@ -114,6 +136,13 @@ export function accessRoutes(options) {
       db.prepare('DELETE FROM sessions WHERE hash = ?').run(sessionHash(req));
       writeCookie(req, res, '', 0, options);
       return json(res, 200, {});
+    }
+
+    if (pathname === '/api/session/unpair') {
+      if (getSession(db, req)?.role !== 'admin') return json(res, 403, { error: 'Sign in as an administrator first.' });
+      if (!['v', 'c'].includes(input.profile)) return json(res, 400, { error: 'Choose a tablet.' });
+      db.prepare("DELETE FROM sessions WHERE role = 'tablet' AND subject = ?").run(input.profile);
+      return json(res, 200, pairedTablets(db));
     }
 
     if (pathname === '/api/session/pair-code') {

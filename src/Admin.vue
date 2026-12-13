@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ArrowLeft, ArrowRight, ImagePlus, Images, Tablet } from 'lucide-vue-next';
 import { accessRequest } from './access';
 import { pagePath, sitePath } from './paths';
@@ -24,6 +24,8 @@ const pairCode = ref('');
 const pairProfile = ref('');
 const pairError = ref('');
 const pairing = ref(false);
+const paired = ref({ v: false, c: false });
+const unpairing = ref(false);
 const asZ = ref(false);
 const caption = ref('');
 const album = ref('');
@@ -58,6 +60,46 @@ async function makePairCode(profile: 'v' | 'c') {
     pairing.value = false;
   }
 }
+
+async function loadPairing() {
+  try {
+    const response = await fetch(sitePath('/api/session/tablets'));
+    if (!response.ok) throw new Error();
+    paired.value = await response.json();
+  } catch {
+    pairError.value = 'Could not check which tablets are paired.';
+  }
+}
+
+async function unpair(profile: 'v' | 'c') {
+  const name = profile === 'v' ? 'Granny V' : 'Granny C';
+  if (unpairing.value || !window.confirm(`Unpair ${name}’s tablet? It will need a new pairing code to show memories again.`)) return;
+  unpairing.value = true;
+  pairError.value = '';
+  try {
+    paired.value = await accessRequest<{ v: boolean; c: boolean }>('unpair', { profile });
+  } catch (failure) {
+    pairError.value = failure instanceof Error ? failure.message : 'Could not unpair the tablet.';
+  } finally {
+    unpairing.value = false;
+  }
+}
+
+// Pairing happens on the tablet, so the admin page re-checks while it is open.
+const pairingRefresh = window.setInterval(() => {
+  if (!document.hidden) void loadPairing();
+}, 30_000);
+function refreshOnReturn() {
+  if (!document.hidden) void loadPairing();
+}
+onMounted(() => {
+  void loadPairing();
+  document.addEventListener('visibilitychange', refreshOnReturn);
+});
+onUnmounted(() => {
+  window.clearInterval(pairingRefresh);
+  document.removeEventListener('visibilitychange', refreshOnReturn);
+});
 
 async function signOut() {
   try {
@@ -230,10 +272,16 @@ async function publish() {
       </section>
       <section class="admin-previews" aria-labelledby="pairing-heading">
         <h2 id="pairing-heading">Pair a tablet</h2>
-        <div class="preview-links">
-          <button type="button" :disabled="pairing" @click="makePairCode('v')">Pair Granny V</button>
-          <button type="button" :disabled="pairing" @click="makePairCode('c')">Pair Granny C</button>
+        <div v-if="!paired.v || !paired.c" class="preview-links">
+          <button v-if="!paired.v" type="button" :disabled="pairing" @click="makePairCode('v')">Pair Granny V</button>
+          <button v-if="!paired.c" type="button" :disabled="pairing" @click="makePairCode('c')">Pair Granny C</button>
         </div>
+        <p v-if="paired.v" class="paired-row"><span>Granny V’s tablet is paired.</span>
+          <button type="button" :disabled="unpairing" @click="unpair('v')">Unpair</button>
+        </p>
+        <p v-if="paired.c" class="paired-row"><span>Granny C’s tablet is paired.</span>
+          <button type="button" :disabled="unpairing" @click="unpair('c')">Unpair</button>
+        </p>
         <div v-if="pairCode" class="pair-code" role="status">
           <strong>{{ pairProfile }}’s pairing code</strong>
           <code>{{ pairCode }}</code>
