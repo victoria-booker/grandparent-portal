@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: bookers
+    name: grandparent-portal
     runtime: node
     plan: 0.5c-512mb
     buildCommand: npm ci && npm run build
