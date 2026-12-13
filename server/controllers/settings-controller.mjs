@@ -1,0 +1,59 @@
+import { readObject } from '../read-json.mjs';
+
+export function createSettingsController(settingsRepo, json) {
+  return async (req, res, url, session) => {
+    if (url.pathname === '/api/settings' && req.method === 'GET') {
+      if (session.role !== 'tablet') return json(res, 403, { error: 'Tablet access only.' });
+      const memberId = Number(session.subject);
+      const bundle = settingsRepo.getSettingsForTablet(memberId);
+      return json(res, 200, { whatsapp: bundle.whatsapp, displayName: bundle.displayName });
+    }
+
+    if (url.pathname === '/api/admin/settings' && req.method === 'GET') {
+      if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+      const family = settingsRepo.getFamilySettings();
+      const members = settingsRepo.listMembers();
+      const themes = settingsRepo.listThemes();
+      return json(res, 200, { ...family, members, themes });
+    }
+
+    if (url.pathname === '/api/admin/settings' && req.method === 'POST') {
+      if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+      if (req.headers['x-bookers-upload'] !== '1' || !req.headers['content-type']?.startsWith('application/json')) {
+        return json(res, 400, { error: 'Use the admin settings form.' });
+      }
+      const input = await readObject(req);
+      if (!input) return json(res, 400, { error: 'Invalid request.' });
+
+      settingsRepo.updateFamilySettings(input);
+
+      if (input.memberId && input.displayName !== undefined) {
+        settingsRepo.updateMember(Number(input.memberId), { displayName: input.displayName });
+      }
+      if (input.memberId && input.themeId !== undefined) {
+        settingsRepo.updateMember(Number(input.memberId), { themeId: input.themeId });
+      }
+
+      const family = settingsRepo.getFamilySettings();
+      const members = settingsRepo.listMembers();
+      const themes = settingsRepo.listThemes();
+      return json(res, 200, { ...family, members, themes });
+    }
+
+    if (url.pathname === '/api/admin/members' && req.method === 'POST') {
+      if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+      const input = await readObject(req);
+      if (!input?.name || typeof input.name !== 'string') return json(res, 400, { error: 'Enter a name for the family member.' });
+      const member = settingsRepo.addMember(input.name.trim(), input.displayName || '', input.themeId ?? null);
+      return json(res, 201, member);
+    }
+
+    if (url.pathname.match(/^\/api\/admin\/members\/\d+$/) && req.method === 'DELETE') {
+      if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+      const memberId = Number(url.pathname.split('/').pop());
+      return settingsRepo.removeMember(memberId) ? json(res, 200, {}) : json(res, 404, { error: 'Member not found.' });
+    }
+
+    return json(res, 404, { error: 'Page unavailable.' });
+  };
+}

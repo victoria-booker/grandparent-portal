@@ -1,0 +1,191 @@
+import { isJpeg, photoMime } from '../media-types.mjs';
+
+const maxPhotoBytes = 12 * 1024 * 1024;
+const maxVideoBytes = 150 * 1024 * 1024;
+const maxThumbBytes = 512 * 1024;
+
+function text(source, name, limit) {
+  return String(source.get(name) ?? '').trim().slice(0, limit);
+}
+
+export function createPhotoController(photoRepo, travelRepo, json) {
+  async function receiveVideo(req, res, url, session) {
+    if (req.headers['x-bookers-upload'] !== '1') return json(res, 415, { error: 'Upload a video from the admin form.' });
+    if (Number(req.headers['content-length'] ?? 0) > maxVideoBytes) {
+      req.resume();
+      return json(res, 413, { error: 'Choose a video under 150 MB.' });
+    }
+    const recipientIds = url.searchParams.getAll('recipient').map(Number).filter(n => n > 0);
+    if (!recipientIds.length) {
+      req.resume();
+      return json(res, 400, { error: 'Choose who should receive the video.' });
+    }
+    const placeId = url.searchParams.get('placeId');
+    const place = travelRepo.getPlace(placeId);
+    if (placeId && !place) {
+      req.resume();
+      return json(res, 400, { error: 'Choose a saved location before sharing.' });
+    }
+    const query = url.searchParams;
+    const sender = query.get('sender') === 'Z' ? 'Z' : session.subject;
+    try {
+      const id = await photoRepo.insertVideo({
+        mime: '', caption: text(query, 'caption', 240) || 'Family memory', sender,
+        album: text(query, 'album', 100), location: place?.label ?? text(query, 'location', 100),
+        orientation: query.get('orientation') === 'portrait' ? 'portrait' : 'landscape',
+        placeId: place?.id ?? null, recipientIds, stream: req,
+      });
+      return json(res, 201, { id });
+    } catch (error) {
+      req.resume();
+      if (error.status) return json(res, error.status, { error: error.message });
+      throw error;
+    }
+  }
+
+  async function receiveThumb(req, res, id) {
+    if (req.headers['x-bookers-upload'] !== '1') return json(res, 415, { error: 'Upload a thumbnail from the admin page.' });
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+      size += chunk.length;
+      if (size > maxThumbBytes) break;
+      chunks.push(chunk);
+    }
+    if (size > maxThumbBytes) {
+      req.resume();
+      return json(res, 413, { error: 'That thumbnail is too large.' });
+    }
+    const bytes = Buffer.concat(chunks);
+    if (!isJpeg(bytes)) return json(res, 415, { error: 'Thumbnails must be JPEG images.' });
+    return photoRepo.setThumb(id, bytes) ? json(res, 200, {}) : json(res, 404, { error: 'Memory not found.' });
+  }
+
+  return async (req, res, url, session) => {
+    const memberId = session.role === 'tablet' ? Number(session.subject) : null;
+
+    if (url.pathname === '/api/photos' && req.method === 'GET') {
+      const id = memberId ?? Number(url.searchParams.get('memberId'));
+      if (!id) return json(res, 400, { error: 'Choose a family member.' });
+      if (memberId && id !== memberId) return json(res, 403, { error: 'This tablet cannot access that profile.' });
+      const rows = photoRepo.listForMember(id);
+      return json(res, 200, rows.map(({ has_thumb: hasThumb, place_id: placeId, ...row }) => ({
+        ...row, place: travelRepo.getPlace(placeId),
+        image: `/api/photos/${row.id}?memberId=${id}`, alt: row.caption,
+        thumb: hasThumb ? `/api/photos/${row.id}/thumb?memberId=${id}` : undefined,
+      })));
+    }
+
+    const thumbRoute = url.pathname.match(/^\/api\/photos\/([a-f0-9-]{36})\/thumb$/);
+    if (thumbRoute && req.method === 'GET') {
+      const id = memberId ?? Number(url.searchParams.get('memberId'));
+      if (!id) return json(res, 400, { error: 'Choose a family member.' });
+      if (memberId && id !== memberId) return json(res, 403, { error: 'This tablet cannot access that profile.' });
+      const row = photoRepo.getThumbForMember(thumbRoute[1], id);
+      if (!row) return json(res, 404, { error: 'Thumbnail unavailable.' });
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': row.thumb.length,
+        'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+      return res.end(row.thumb);
+    }
+
+    const image = url.pathname.match(/^\/api\/photos\/([a-f0-9-]{36})$/);
+    if (image && req.method === 'GET') {
+      const id = memberId ?? Number(url.searchParams.get('memberId'));
+      if (!id) return json(res, 400, { error: 'Choose a family member.' });
+      if (memberId && id !== memberId) return json(res, 403, { error: 'This tablet cannot access that profile.' });
+      const row = photoRepo.getForMember(image[1], id);
+      if (!row) return json(res, 404, { error: 'Photo unavailable.' });
+      if (row.kind === 'video') return photoRepo.sendVideo(req, res, image[1], row.mime);
+      res.writeHead(200, { 'Content-Type': row.mime, 'Content-Length': row.bytes.length,
+        'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+      return res.end(row.bytes);
+    }
+
+    // Admin routes
+    const adminThumb = url.pathname.match(/^\/api\/admin\/photos\/([a-f0-9-]{36})\/thumb$/);
+    const adminAlbum = url.pathname.match(/^\/api\/admin\/photos\/([a-f0-9-]{36})\/album$/);
+    const adminItem = url.pathname.match(/^\/api\/admin\/photos\/([a-f0-9-]{36})$/);
+
+    if (url.pathname !== '/api/admin/photos' && url.pathname !== '/api/admin/videos' &&
+        !adminThumb && !adminAlbum && !adminItem) {
+      return json(res, 404, { error: 'Page unavailable.' });
+    }
+    if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+
+    if (adminItem) {
+      if (req.method !== 'DELETE') return json(res, 405, { error: 'Method unavailable.' });
+      if (req.headers['x-bookers-upload'] !== '1') return json(res, 415, { error: 'Delete memories from the admin page.' });
+      return (await photoRepo.deletePhoto(adminItem[1]))
+        ? json(res, 200, {}) : json(res, 404, { error: 'Memory not found.' });
+    }
+    if (adminAlbum) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method unavailable.' });
+      const { readObject } = await import('../read-json.mjs');
+      const input = await readObject(req);
+      if (typeof input?.album !== 'string') return json(res, 400, { error: 'Check the album name and try again.' });
+      return photoRepo.changeAlbum(adminAlbum[1], input.album)
+        ? json(res, 200, {}) : json(res, 404, { error: 'Memory not found.' });
+    }
+    if (adminThumb) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method unavailable.' });
+      return receiveThumb(req, res, adminThumb[1]);
+    }
+    if (url.pathname === '/api/admin/videos') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method unavailable.' });
+      return receiveVideo(req, res, url, session);
+    }
+
+    // GET /api/admin/photos
+    if (req.method === 'GET') {
+      return json(res, 200, photoRepo.listForAdmin());
+    }
+
+    // POST /api/admin/photos (upload photo)
+    if (req.method !== 'POST') return json(res, 405, { error: 'Method unavailable.' });
+    if (req.headers['x-bookers-upload'] !== '1' || !req.headers['content-type']?.startsWith('multipart/form-data;')) {
+      return json(res, 415, { error: 'Upload a photo from the admin form.' });
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+      size += chunk.length;
+      if (size > maxPhotoBytes + 65536) break;
+      chunks.push(chunk);
+    }
+    if (size > maxPhotoBytes + 65536) {
+      req.resume();
+      return json(res, 413, { error: 'Choose a photo under 12 MB.' });
+    }
+    let form;
+    try {
+      form = await new Request('http://localhost/upload', {
+        method: 'POST', body: Buffer.concat(chunks), headers: { 'Content-Type': req.headers['content-type'] },
+      }).formData();
+    } catch {
+      return json(res, 400, { error: 'Could not read the upload.' });
+    }
+    const file = form.get('photo');
+    if (!(file instanceof File) || file.size === 0 || file.size > maxPhotoBytes) {
+      return json(res, 400, { error: 'Choose a photo under 12 MB.' });
+    }
+    const bytes = Buffer.from(await file.arrayBuffer());
+    const mime = photoMime(bytes);
+    if (!mime || file.type !== mime) return json(res, 415, { error: 'Choose a JPEG, PNG, or WebP photo.' });
+    const recipientIds = form.getAll('recipient').map(Number).filter(n => n > 0);
+    if (!recipientIds.length) return json(res, 400, { error: 'Choose who should receive the photo.' });
+    const placeId = text(form, 'placeId', 48);
+    const place = travelRepo.getPlace(placeId);
+    if (placeId && !place) return json(res, 400, { error: 'Choose a saved location before sharing.' });
+    const thumbFile = form.get('thumb');
+    const thumb = thumbFile instanceof File && thumbFile.size > 0 && thumbFile.size <= maxThumbBytes
+      ? Buffer.from(await thumbFile.arrayBuffer()) : null;
+    const sender = form.get('sender') === 'Z' ? 'Z' : session.subject;
+    const id = photoRepo.insertPhoto({
+      mime, bytes, caption: text(form, 'caption', 240) || 'Family memory', sender,
+      album: text(form, 'album', 100), location: place?.label ?? text(form, 'location', 100),
+      orientation: form.get('orientation') === 'portrait' ? 'portrait' : 'landscape',
+      thumb: thumb && isJpeg(thumb) ? thumb : null, placeId: place?.id ?? null, recipientIds,
+    });
+    return json(res, 201, { id });
+  };
+}
