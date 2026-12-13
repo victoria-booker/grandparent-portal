@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: bookers
+    runtime: node
+    plan: 0.5c-512mb
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/session
+    envVars:
+      - key: NODE_VERSION
+        value: ">=24.0.0 <25.0.0"
+      - key: BOOKERS_HOST
+        value: 0.0.0.0
+      - key: BOOKERS_HTTPS
+        value: "1"
+      - key: BOOKERS_PHOTO_DB
+        value: /var/data/photos.sqlite
+    disk:
+      name: bookers-data
+      mountPath: /var/data
+      sizeGB: 5

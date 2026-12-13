@@ -1,0 +1,88 @@
+<script setup lang="ts">
+import { defineAsyncComponent, onMounted, ref } from 'vue';
+import { accessRequest } from './access';
+import type { Session } from './access';
+import './admin.css';
+
+const adminPage = location.pathname === '/admin' || location.pathname.startsWith('/admin/');
+const wantsPairing = location.pathname === '/pair';
+const Admin = defineAsyncComponent(() => import('./Admin.vue'));
+const Home = defineAsyncComponent(() => import('./Home.vue'));
+const session = ref<Session | null>(null);
+const loaded = ref(false);
+const loadFailed = ref(false);
+const activating = ref(false);
+const name = ref('Victoria');
+const password = ref('');
+const code = ref('');
+const error = ref('');
+const busy = ref(false);
+
+async function loadSession() {
+  loadFailed.value = false;
+  try {
+    const response = await fetch('/api/session');
+    if (!response.ok) throw new Error();
+    session.value = await response.json();
+  } catch {
+    loadFailed.value = true;
+  } finally {
+    loaded.value = true;
+  }
+}
+onMounted(loadSession);
+
+async function submit() {
+  if (busy.value) return;
+  busy.value = true;
+  error.value = '';
+  try {
+    const action = adminPage ? activating.value ? 'activate' : 'sign-in' : 'pair';
+    session.value = await accessRequest<Session>(action, { name: name.value, password: password.value, code: code.value });
+    password.value = '';
+    code.value = '';
+    if (!adminPage) history.replaceState(null, '', '/');
+  } catch (failure) {
+    error.value = failure instanceof Error ? failure.message : 'Try again in a moment.';
+  } finally {
+    busy.value = false;
+  }
+}
+</script>
+
+<template>
+  <Admin v-if="loaded && !loadFailed && adminPage && session?.role === 'admin'" :account="session.subject" />
+  <Home v-else-if="loaded && !loadFailed && !adminPage && !wantsPairing && session" :profile="session.role === 'tablet' ? session.subject : undefined" />
+  <Home v-else-if="loaded && !loadFailed && wantsPairing && session?.role === 'tablet'" :profile="session.subject" />
+  <main v-else class="bookers-admin">
+    <header class="admin-header"><a href="/">bookers.</a></header>
+    <p v-if="!loaded" role="status">Opening Bookers…</p>
+    <template v-else-if="loadFailed">
+      <p role="alert">Bookers couldn’t connect. Try again in a moment.</p>
+      <button class="admin-primary" type="button" @click="loadSession">Try again</button>
+    </template>
+    <template v-else>
+      <h1>{{ adminPage ? activating ? 'Set up your account' : 'Admin sign-in' : 'Pair this tablet' }}</h1>
+      <form class="share-form" @submit.prevent="submit">
+        <label v-if="adminPage && !activating">Name
+          <select v-model="name" autocomplete="username"><option>Victoria</option><option>Bobby</option></select>
+        </label>
+        <label v-if="activating || !adminPage">{{ adminPage ? 'Setup code' : 'Tablet pairing code' }}
+          <input v-model.trim="code" required maxlength="40" autocapitalize="characters" spellcheck="false" />
+        </label>
+        <label v-if="adminPage">{{ activating ? 'Create a password' : 'Password' }}
+          <input v-model="password" type="password" required minlength="12" maxlength="128"
+            :autocomplete="activating ? 'new-password' : 'current-password'" />
+        </label>
+        <p v-if="error" class="admin-error" role="alert">{{ error }}</p>
+        <button class="admin-primary" :disabled="busy">{{ busy ? 'One moment…' : adminPage ? activating ? 'Create account' : 'Sign in' : 'Pair tablet' }}</button>
+      </form>
+      <div class="access-links">
+        <button v-if="adminPage" type="button" @click="activating = !activating; error = ''">
+          {{ activating ? 'Back to sign-in' : 'I have a setup code' }}
+        </button>
+        <a v-else href="/admin">Admin sign-in</a>
+      </div>
+    </template>
+  </main>
+</template>
