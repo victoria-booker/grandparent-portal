@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import ZipStream from 'zip-stream';
-import { json } from './access.mjs';
+import { json } from './http-utils.mjs';
 
 const extensions = new Map([
   ['image/jpeg', 'jpg'], ['image/png', 'png'], ['image/webp', 'webp'],

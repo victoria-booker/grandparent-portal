@@ -1,9 +1,22 @@
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { extname, join } from 'node:path';
-import { photoApi } from './photos.mjs';
+import { dirname, extname, join } from 'node:path';
+import { openDatabase } from './db/schema.mjs';
+import { createSessionRepository } from './db/session-repo.mjs';
+import { createPhotoRepository } from './db/photo-repo.mjs';
+import { createSettingsRepository } from './db/settings-repo.mjs';
+import { createMailboxRepository } from './db/mailbox-repo.mjs';
+import { createTravelRepository } from './db/travel-repo.mjs';
+import { createSessionController } from './controllers/session-controller.mjs';
+import { json } from './http-utils.mjs';
+import { createPhotoController } from './controllers/photo-controller.mjs';
+import { createSettingsController } from './controllers/settings-controller.mjs';
+import { createMailboxController } from './controllers/mailbox-controller.mjs';
+import { createTravelController } from './controllers/travel-controller.mjs';
 import { whatsappConfig } from './send-to-phone.mjs';
+import { phoneDelivery } from './send-to-phone.mjs';
+import { albumDownload } from './album-download.mjs';
 
 const root = new URL('../dist/', import.meta.url);
 const host = process.env.BOOKERS_HOST || '127.0.0.1';
@@ -14,13 +27,34 @@ const https = process.env.BOOKERS_HTTPS !== '0';
 if (!https && !['localhost', '127.0.0.1', '::1'].includes(host)) {
   throw new Error('Insecure HTTP is available only on the local machine.');
 }
-const api = photoApi(process.env.BOOKERS_PHOTO_DB || '.bookers/photos.sqlite', {
-  whatsapp: whatsappConfig(process.env),
-  https, cookiePath: base ? base + '/' : '/',
+
+// --- Database and repositories ---
+const dbPath = process.env.BOOKERS_PHOTO_DB || '.bookers/photos.sqlite';
+const db = openDatabase(dbPath);
+const mediaDir = join(dirname(dbPath), 'media');
+
+const sessionRepo = createSessionRepository(db);
+const photoRepo = createPhotoRepository(db, mediaDir);
+const settingsRepo = createSettingsRepository(db);
+const mailboxRepo = createMailboxRepository(db);
+const travelRepo = createTravelRepository(db);
+
+// --- Controllers ---
+const cookiePath = base ? base + '/' : '/';
+const sessionCtrl = createSessionController(sessionRepo, { https, cookiePath });
+const photoCtrl = createPhotoController(photoRepo, travelRepo, json);
+const settingsCtrl = createSettingsController(settingsRepo, json);
+const mailboxCtrl = createMailboxController(mailboxRepo, json);
+const travelCtrl = createTravelController(travelRepo, json, {
   geocoderUrl: process.env.BOOKERS_GEOCODER_URL,
   tileUrl: process.env.BOOKERS_MAP_TILES,
   tileAttribution: process.env.BOOKERS_MAP_ATTRIBUTION,
 });
+
+// Legacy send-to-phone and album-download still use the raw db for now
+const sendToPhone = phoneDelivery(whatsappConfig(process.env));
+
+// --- Static file serving ---
 const contentTypes = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -57,6 +91,56 @@ async function serve(req, res) {
   stream.pipe(res);
 }
 
+// --- Request routing ---
+async function handleApi(req, res) {
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  if (!url.pathname.startsWith('/api/')) return false;
+
+  try {
+    if (url.pathname === '/api/session' || url.pathname.startsWith('/api/session/')) {
+      return await sessionCtrl.handle(req, res, url.pathname), true;
+    }
+
+    const session = sessionCtrl.getSession(req);
+    if (!session) { json(res, 401, { error: 'Sign in or pair this tablet first.' }); return true; }
+
+    if (url.pathname === '/api/send-to-phone') {
+      await sendToPhone(db, req, res, session, mediaDir);
+      return true;
+    }
+    if (url.pathname === '/api/album-download') {
+      await albumDownload(db, req, res, session, mediaDir);
+      return true;
+    }
+    if (url.pathname === '/api/travel' || url.pathname.startsWith('/api/admin/travel/')) {
+      await travelCtrl(req, res, url, session);
+      return true;
+    }
+    if (url.pathname === '/api/mailbox' || url.pathname.startsWith('/api/mailbox/') || url.pathname === '/api/admin/mailbox') {
+      await mailboxCtrl(req, res, url, session, join(mediaDir, 'mailbox'));
+      return true;
+    }
+    if (url.pathname === '/api/settings' || url.pathname.startsWith('/api/admin/settings') ||
+        url.pathname.startsWith('/api/admin/members')) {
+      await settingsCtrl(req, res, url, session);
+      return true;
+    }
+    if (url.pathname.startsWith('/api/photos') || url.pathname.startsWith('/api/admin/photos') ||
+        url.pathname === '/api/admin/videos') {
+      await photoCtrl(req, res, url, session);
+      return true;
+    }
+
+    json(res, 404, { error: 'Page unavailable.' });
+    return true;
+  } catch (error) {
+    console.error('API request failed:', error);
+    if (!res.headersSent) json(res, 500, { error: 'Something went wrong. Try again.' });
+    else res.end();
+    return true;
+  }
+}
+
 const server = createServer((req, res) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'same-origin');
@@ -68,10 +152,12 @@ const server = createServer((req, res) => {
     if (!url.pathname.startsWith(base + '/')) return notFound(res);
     req.url = url.pathname.slice(base.length) + url.search;
   }
-  api(req, res, () => void serve(req, res).catch(error => {
-    console.error('Bookers page request failed:', error);
+  handleApi(req, res).then(handled => {
+    if (!handled) return serve(req, res);
+  }).catch(error => {
+    console.error('Bookers request failed:', error);
     if (!res.headersSent) res.writeHead(500).end();
     else res.destroy();
-  }));
+  });
 });
 server.listen(port, host, () => console.log(`Bookers listening on ${host}:${port}`));

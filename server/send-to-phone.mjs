@@ -1,5 +1,5 @@
 import { openAsBlob } from 'node:fs';
-import { json } from './access.mjs';
+import { json } from './http-utils.mjs';
 import { albumEntries } from './album-download.mjs';
 import { readObject } from './read-json.mjs';
 import { sendWhatsAppTemplate } from './whatsapp-client.mjs';

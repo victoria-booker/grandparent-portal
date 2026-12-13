@@ -1,12 +1,8 @@
 import { timingSafeEqual } from 'node:crypto';
 import { derive } from '../db/session-repo.mjs';
+import { json } from '../http-utils.mjs';
 
 const cookie = 'bookers_session';
-
-function json(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-  res.end(JSON.stringify(body));
-}
 
 function sessionToken(req) {
   return (req.headers.cookie ?? '').match(/(?:^|;\s*)bookers_session=([a-f0-9]{64})(?:;|$)/)?.[1];
@@ -147,5 +143,3 @@ export function createSessionController(repo, options) {
     },
   };
 }
-
-export { json };

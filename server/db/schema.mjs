@@ -26,7 +26,6 @@ export function openDatabase(path) {
 
   createTables(db);
   seedDefaults(db);
-  migrateFromLegacy(db);
 
   return db;
 }
@@ -166,132 +165,21 @@ function seedDefaults(db) {
       insert.run(theme.name, theme.primary_color, theme.accent_color, theme.background);
     }
   }
+
+  const hasMembers = db.prepare('SELECT COUNT(*) AS count FROM family_members').get().count;
+  if (!hasMembers) {
+    const blue = db.prepare("SELECT id FROM themes WHERE name = 'Blue'").get();
+    const purple = db.prepare("SELECT id FROM themes WHERE name = 'Purple'").get();
+    db.prepare('INSERT INTO family_members (name, display_name, theme_id, sort_order) VALUES (?, ?, ?, ?)')
+      .run('Granny V', 'Granny V', blue?.id ?? null, 1);
+    db.prepare('INSERT INTO family_members (name, display_name, theme_id, sort_order) VALUES (?, ?, ?, ?)')
+      .run('Granny C', 'Granny C', purple?.id ?? null, 2);
+  }
+
   const hasSettings = db.prepare('SELECT COUNT(*) AS count FROM family_settings').get().count;
   if (!hasSettings) {
     db.prepare('INSERT INTO family_settings (id) VALUES (1)').run();
   }
-}
-
-function hasColumn(db, table, column) {
-  return db.prepare(`PRAGMA table_info(${table})`).all().some(col => col.name === column);
-}
-
-function hasTable(db, name) {
-  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
-}
-
-function migrateFromLegacy(db) {
-  const legacyAdmins = hasTable(db, 'admins');
-  const legacyProfiles = hasTable(db, 'profile_settings');
-  const legacyAppSettings = hasTable(db, 'app_settings');
-  const photosHaveGrannyColumns = hasTable(db, 'photos') && hasColumn(db, 'photos', 'granny_v');
-  const notesHaveGrannyColumns = hasTable(db, 'mailbox_notes') && hasColumn(db, 'mailbox_notes', 'granny_v');
-
-  const needsMigration = legacyAdmins || photosHaveGrannyColumns;
-  if (!needsMigration) return;
-
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    migrateAdminAccounts(db, legacyAdmins);
-    migrateFamilyMembers(db, legacyProfiles);
-    migratePhotoRecipients(db, photosHaveGrannyColumns);
-    migrateNoteRecipients(db, notesHaveGrannyColumns);
-    migrateFamilySettings(db, legacyAppSettings);
-    migrateTabletSessions(db);
-    db.exec('COMMIT');
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
-}
-
-function migrateAdminAccounts(db, legacyAdmins) {
-  if (!legacyAdmins) return;
-  const existing = db.prepare('SELECT COUNT(*) AS count FROM admin_accounts').get().count;
-  if (existing) return;
-
-  const rows = db.prepare('SELECT name, salt, password FROM admins').all();
-  const insert = db.prepare('INSERT OR IGNORE INTO admin_accounts (name, salt, password_hash) VALUES (?, ?, ?)');
-  for (const row of rows) {
-    insert.run(row.name, row.salt, row.password);
-  }
-}
-
-function migrateFamilyMembers(db, legacyProfiles) {
-  const existing = db.prepare('SELECT COUNT(*) AS count FROM family_members').get().count;
-  if (existing) return;
-
-  const blue = db.prepare("SELECT id FROM themes WHERE name = 'Blue'").get();
-  const purple = db.prepare("SELECT id FROM themes WHERE name = 'Purple'").get();
-
-  let displayV = '';
-  let displayC = '';
-  if (legacyProfiles) {
-    const profV = db.prepare("SELECT display_name FROM profile_settings WHERE profile = 'v'").get();
-    const profC = db.prepare("SELECT display_name FROM profile_settings WHERE profile = 'c'").get();
-    displayV = profV?.display_name ?? '';
-    displayC = profC?.display_name ?? '';
-  }
-
-  db.prepare('INSERT INTO family_members (name, display_name, theme_id, sort_order) VALUES (?, ?, ?, ?)')
-    .run('Granny V', displayV, blue?.id ?? null, 1);
-  db.prepare('INSERT INTO family_members (name, display_name, theme_id, sort_order) VALUES (?, ?, ?, ?)')
-    .run('Granny C', displayC, purple?.id ?? null, 2);
-}
-
-function migratePhotoRecipients(db, photosHaveGrannyColumns) {
-  if (!photosHaveGrannyColumns) return;
-  const existing = db.prepare('SELECT COUNT(*) AS count FROM photo_recipients').get().count;
-  if (existing) return;
-
-  const memberV = db.prepare("SELECT id FROM family_members WHERE name = 'Granny V'").get();
-  const memberC = db.prepare("SELECT id FROM family_members WHERE name = 'Granny C'").get();
-  if (!memberV || !memberC) return;
-
-  const photos = db.prepare('SELECT id, granny_v, granny_c FROM photos').all();
-  const insert = db.prepare('INSERT OR IGNORE INTO photo_recipients (photo_id, member_id) VALUES (?, ?)');
-  for (const photo of photos) {
-    if (photo.granny_v) insert.run(photo.id, memberV.id);
-    if (photo.granny_c) insert.run(photo.id, memberC.id);
-  }
-}
-
-function migrateNoteRecipients(db, notesHaveGrannyColumns) {
-  if (!notesHaveGrannyColumns) return;
-  const existing = db.prepare('SELECT COUNT(*) AS count FROM note_recipients').get().count;
-  if (existing) return;
-
-  const memberV = db.prepare("SELECT id FROM family_members WHERE name = 'Granny V'").get();
-  const memberC = db.prepare("SELECT id FROM family_members WHERE name = 'Granny C'").get();
-  if (!memberV || !memberC) return;
-
-  const notes = db.prepare('SELECT id, granny_v, granny_c, read_v, read_c FROM mailbox_notes').all();
-  const insert = db.prepare('INSERT OR IGNORE INTO note_recipients (note_id, member_id, read) VALUES (?, ?, ?)');
-  for (const note of notes) {
-    if (note.granny_v) insert.run(note.id, memberV.id, note.read_v);
-    if (note.granny_c) insert.run(note.id, memberC.id, note.read_c);
-  }
-}
-
-function migrateFamilySettings(db, legacyAppSettings) {
-  if (!legacyAppSettings) return;
-  const whatsapp = db.prepare("SELECT value FROM app_settings WHERE key = 'whatsapp'").get();
-  if (whatsapp?.value) {
-    db.prepare('UPDATE family_settings SET whatsapp = ? WHERE id = 1').run(whatsapp.value);
-  }
-}
-
-function migrateTabletSessions(db) {
-  const memberV = db.prepare("SELECT id FROM family_members WHERE name = 'Granny V'").get();
-  const memberC = db.prepare("SELECT id FROM family_members WHERE name = 'Granny C'").get();
-  if (!memberV || !memberC) return;
-
-  db.prepare("UPDATE sessions SET subject = ? WHERE role = 'tablet' AND subject = 'v'")
-    .run(String(memberV.id));
-  db.prepare("UPDATE sessions SET subject = ? WHERE role = 'tablet' AND subject = 'c'")
-    .run(String(memberC.id));
-
-  db.prepare("UPDATE sessions SET expires = ? WHERE role = 'tablet'").run(neverExpires);
 }
 
 export { derive, digest, neverExpires };
