@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ArrowRight, ChevronLeft, ChevronRight, House, Image, Mail, Map as MapIcon, MapPin, Moon, Play, Sun, Video } from 'lucide-vue-next';
-import { departure, memories, photo, still, texas, thailand } from './demo';
+import { departure, memories, photo, still, texas, thailand, travelDemoMemories } from './demo';
 
 import type { Memory } from './demo';
 import { sitePath } from './paths';
-import TravelMap from './TravelMap.vue';
-import { groupTravelMemories } from './travels';
+import { currentTravelPlace, groupTravelMemories } from './travels';
+import type { TravelPlace, TravelSettings } from './travels';
+import { travelRequest } from './travelApi';
+
+const TravelMap = defineAsyncComponent(() => import('./TravelMap.vue'));
 
 const props = defineProps<{ profile?: 'v' | 'c' }>();
 const params = new URLSearchParams(location.search);
+const travelDemo = import.meta.env.DEV && params.get('travels') === 'demo';
 const grannyC = (props.profile ?? params.get('granny')?.toLowerCase()) === 'c';
 const fullPortraitPreview = params.get('portrait') === 'full';
 const samplePortrait = memories.findIndex(memory => memory.orientation === 'portrait' && !memory.companion);
@@ -141,14 +145,36 @@ function refreshOlderPhotos() {
 
 interface Album { key: string; title: string; memories: Memory[] }
 const view = ref<'home' | 'albums' | 'album' | 'travels' | 'travel-gallery'>('home');
-const openPlaceKey = ref('hua hin');
-const travelPlaces = computed(() => groupTravelMemories(libraryMemories.value));
-const currentPlaceKey = computed(() => beforeDeparture.value ? 'texas' : 'hua hin');
-const selectedPlace = computed(() => travelPlaces.value.find(place => place.key === openPlaceKey.value) ?? travelPlaces.value[0]);
+const openPlaceKey = ref('');
+const travelSettings = ref<TravelSettings>();
+const defaultCurrent = computed(() => travelDemo
+  ? currentTravelPlace(null, false)
+  : currentTravelPlace(travelSettings.value?.current ?? null, beforeDeparture.value));
+const travelPlaces = computed(() => {
+  const destinations = travelDemo
+    ? groupTravelMemories(travelDemoMemories)
+    : groupTravelMemories(uploads.value, travelSettings.value?.current);
+  const current = defaultCurrent.value;
+  if (openPlaceKey.value === current.key && !destinations.some(place => place.key === current.key)) destinations.push(current);
+  return destinations;
+});
+const selectedPlace = computed<TravelPlace | undefined>(() =>
+  travelPlaces.value.find(place => place.key === openPlaceKey.value) ?? travelPlaces.value[0]);
 const isTravelView = computed(() => view.value === 'travels' || view.value === 'travel-gallery');
-function openTravelMap(current = false) {
-  if (current) openPlaceKey.value = currentPlaceKey.value;
+let travelRequestId = 0;
+
+async function openTravelMap(current = false) {
+  const requestId = ++travelRequestId;
+  if (current) openPlaceKey.value = defaultCurrent.value.key;
   view.value = 'travels';
+  try {
+    const settings = await travelRequest<TravelSettings>('/api/travel');
+    if (requestId !== travelRequestId) return;
+    travelSettings.value = settings;
+    if (current && view.value === 'travels') openPlaceKey.value = defaultCurrent.value.key;
+  } catch {
+    // Previously loaded locations and their galleries remain available while the map reconnects.
+  }
 }
 const openAlbumKey = ref('');
 const viewerImage = ref('');
@@ -168,12 +194,12 @@ const albums = computed<Album[]>(() => {
   return [{ key: '', title: 'All memories', memories: libraryMemories.value }, ...named.values()];
 });
 const currentAlbum = computed(() => albums.value.find(album => album.key === openAlbumKey.value) ?? albums.value[0]);
-const collectionMemories = computed(() => isTravelView.value ? selectedPlace.value.memories : currentAlbum.value.memories);
+const collectionMemories = computed(() => isTravelView.value ? selectedPlace.value?.memories ?? [] : currentAlbum.value.memories);
 const collectionTitle = computed(() => {
   if (view.value === 'albums') return 'Family Album';
   if (view.value === 'travels') return 'Our Travels';
   if (view.value === 'travel-gallery') {
-    return [selectedPlace.value.title, selectedPlace.value.country].filter(Boolean).join(', ');
+    return selectedPlace.value?.label ?? selectedPlace.value?.title ?? 'Travel memories';
   }
   return currentAlbum.value.title;
 });
@@ -282,6 +308,7 @@ function showNotice(title: typeof notice.value) {
 }
 
 onMounted(() => {
+  if (travelDemo) void openTravelMap();
   void refreshFamilyPhotos();
   feedTimer = window.setInterval(refreshFamilyPhotos, 10000);
   document.addEventListener('visibilitychange', refreshFamilyPhotos);
@@ -390,7 +417,7 @@ onUnmounted(() => {
         <button class="mail" @click="showNotice('Mailbox')"><Mail /> Mailbox{{ opened ? '' : ' (1)' }}</button>
       </header>
       <TravelMap v-if="view === 'travels'" :places="travelPlaces" :selected="selectedPlace"
-        :current="currentPlaceKey" :upcoming="beforeDeparture" @select="openPlaceKey = $event"
+        :current="defaultCurrent" :settings="travelSettings" @find="openTravelMap(true)" @select="openPlaceKey = $event"
         @gallery="view = 'travel-gallery'" @memory="openViewer" />
       <div v-else class="album-body">
         <ul v-if="view === 'albums'" class="album-cards" aria-label="Albums">

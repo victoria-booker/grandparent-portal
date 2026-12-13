@@ -4,6 +4,7 @@ import { rm, stat } from 'node:fs/promises';
 import { once } from 'node:events';
 import { dirname, join } from 'node:path';
 import { accessRoutes, getSession, json, openDatabase } from './access.mjs';
+import { initTravel, savedPlace, travelRoutes } from './travel.mjs';
 
 const maxPhotoBytes = 12 * 1024 * 1024;
 const maxVideoBytes = 150 * 1024 * 1024;
@@ -33,9 +34,10 @@ function photoMime(bytes) {
   if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
 }
 
-export function photoApi(path, { https = false, cookiePath = '/' } = {}) {
+export function photoApi(path, { https = false, cookiePath = '/', ...mapOptions } = {}) {
   let db;
   const access = accessRoutes({ https, cookiePath });
+  const travel = travelRoutes(mapOptions);
   function connection() {
     if (db) return db;
     db = openDatabase(path);
@@ -52,6 +54,8 @@ export function photoApi(path, { https = false, cookiePath = '/' } = {}) {
     const columns = db.prepare('PRAGMA table_info(photos)').all().map(column => column.name);
     if (!columns.includes('kind')) db.exec("ALTER TABLE photos ADD COLUMN kind TEXT NOT NULL DEFAULT 'photo'");
     if (!columns.includes('thumb')) db.exec('ALTER TABLE photos ADD COLUMN thumb BLOB');
+    if (!columns.includes('place_id')) db.exec('ALTER TABLE photos ADD COLUMN place_id TEXT');
+    initTravel(db);
     return db;
   }
   // Videos are too large to hold in memory, so they live as files beside the database.
@@ -101,6 +105,12 @@ export function photoApi(path, { https = false, cookiePath = '/' } = {}) {
       req.resume();
       return json(res, 400, { error: 'Choose who should receive the video.' });
     }
+    const placeId = url.searchParams.get('placeId');
+    const place = savedPlace(connection(), placeId);
+    if (placeId && !place) {
+      req.resume();
+      return json(res, 400, { error: 'Choose a saved location before sharing.' });
+    }
     const id = randomUUID();
     mkdirSync(mediaDir, { recursive: true, mode: 0o700 });
     const target = join(mediaDir, id);
@@ -135,10 +145,10 @@ export function photoApi(path, { https = false, cookiePath = '/' } = {}) {
     const sender = url.searchParams.get('sender') === 'Z' ? 'Z' : session.subject;
     const query = url.searchParams;
     connection().prepare(`INSERT INTO photos (id, mime, bytes, caption, sender, album, location, orientation, created,
-        granny_v, granny_c, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'video')`).run(
+        granny_v, granny_c, kind, place_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'video', ?)`).run(
       id, mime, Buffer.alloc(0), text(query, 'caption', 240) || 'Family memory', sender, text(query, 'album', 100),
-      text(query, 'location', 100), query.get('orientation') === 'portrait' ? 'portrait' : 'landscape',
-      new Date().toISOString(), Number(recipients.includes('v')), Number(recipients.includes('c')),
+      place?.label ?? text(query, 'location', 100), query.get('orientation') === 'portrait' ? 'portrait' : 'landscape',
+      new Date().toISOString(), Number(recipients.includes('v')), Number(recipients.includes('c')), place?.id ?? null,
     );
     return json(res, 201, { id });
   }
@@ -206,6 +216,9 @@ export function photoApi(path, { https = false, cookiePath = '/' } = {}) {
     }
     const session = getSession(connection(), req);
     if (!session) return json(res, 401, { error: 'Sign in or pair this tablet first.' });
+    if (url.pathname === '/api/travel' || url.pathname.startsWith('/api/admin/travel/')) {
+      return travel(connection(), req, res, url, session);
+    }
     const profile = url.searchParams.get('granny');
     if (url.pathname === '/api/photos' || url.pathname.startsWith('/api/photos/')) {
       if (session.role !== 'admin' && (session.role !== 'tablet' || session.subject !== profile)) {
@@ -215,10 +228,10 @@ export function photoApi(path, { https = false, cookiePath = '/' } = {}) {
     const column = profile === 'v' ? 'granny_v' : 'granny_c';
     if (url.pathname === '/api/photos' && req.method === 'GET') {
       if (!profiles.includes(profile)) return json(res, 400, { error: 'Choose a tablet profile.' });
-      const rows = connection().prepare(`SELECT id, caption, sender, orientation, created, album, location, kind,
+      const rows = connection().prepare(`SELECT id, caption, sender, orientation, created, album, location, kind, place_id,
         thumb IS NOT NULL AS has_thumb FROM photos WHERE ${column} = 1 ORDER BY created DESC, rowid DESC`).all();
-      return json(res, 200, rows.map(({ has_thumb: hasThumb, ...row }) => ({
-        ...row, image: `/api/photos/${row.id}?granny=${profile}`, alt: row.caption,
+      return json(res, 200, rows.map(({ has_thumb: hasThumb, place_id: placeId, ...row }) => ({
+        ...row, place: savedPlace(connection(), placeId), image: `/api/photos/${row.id}?granny=${profile}`, alt: row.caption,
         thumb: hasThumb ? `/api/photos/${row.id}/thumb?granny=${profile}` : undefined,
       })));
     }
@@ -268,9 +281,9 @@ export function photoApi(path, { https = false, cookiePath = '/' } = {}) {
       return receiveVideo(req, res, url, session);
     }
     if (req.method === 'GET') {
-      const rows = connection().prepare(`SELECT id, caption, sender, album, location, created, granny_v, granny_c, kind,
+      const rows = connection().prepare(`SELECT id, caption, sender, album, location, created, granny_v, granny_c, kind, place_id,
         thumb IS NOT NULL AS has_thumb FROM photos ORDER BY created DESC, rowid DESC`).all();
-      return json(res, 200, rows);
+      return json(res, 200, rows.map(({ place_id: placeId, ...row }) => ({ ...row, place: savedPlace(connection(), placeId) })));
     }
     if (req.method !== 'POST') return json(res, 405, { error: 'Method unavailable.' });
     if (req.headers['x-bookers-upload'] !== '1' || !req.headers['content-type']?.startsWith('multipart/form-data;')) {
@@ -312,16 +325,19 @@ export function photoApi(path, { https = false, cookiePath = '/' } = {}) {
     if (!v && !c || recipients.some(recipient => !profiles.includes(recipient))) {
       return json(res, 400, { error: 'Choose who should receive the photo.' });
     }
+    const placeId = text(form, 'placeId', 48);
+    const place = savedPlace(connection(), placeId);
+    if (placeId && !place) return json(res, 400, { error: 'Choose a saved location before sharing.' });
     const thumbFile = form.get('thumb');
     const thumb = thumbFile instanceof File && thumbFile.size > 0 && thumbFile.size <= maxThumbBytes
       ? Buffer.from(await thumbFile.arrayBuffer()) : null;
     const sender = form.get('sender') === 'Z' ? 'Z' : session.subject;
     const id = randomUUID();
     connection().prepare(`INSERT INTO photos (id, mime, bytes, caption, sender, album, location, orientation, created,
-        granny_v, granny_c, thumb) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        granny_v, granny_c, thumb, place_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       id, mime, bytes, text(form, 'caption', 240) || 'Family memory', sender, text(form, 'album', 100),
-      text(form, 'location', 100), form.get('orientation') === 'portrait' ? 'portrait' : 'landscape',
-      new Date().toISOString(), Number(v), Number(c), thumb && isJpeg(thumb) ? thumb : null,
+      place?.label ?? text(form, 'location', 100), form.get('orientation') === 'portrait' ? 'portrait' : 'landscape',
+      new Date().toISOString(), Number(v), Number(c), thumb && isJpeg(thumb) ? thumb : null, place?.id ?? null,
     );
     return json(res, 201, { id });
   }

@@ -3,6 +3,9 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ArrowLeft, ArrowRight, ImagePlus, Images, Tablet, Video } from 'lucide-vue-next';
 import { accessRequest } from './access';
 import { pagePath, sitePath } from './paths';
+import PlacePicker from './PlacePicker.vue';
+import type { SavedPlace, TravelSettings } from './travels';
+import { travelRequest } from './travelApi';
 import './admin.css';
 
 const props = defineProps<{ account: string }>();
@@ -13,6 +16,7 @@ interface Entry {
   sender: string;
   album: string;
   location: string;
+  place?: SavedPlace | null;
   granny_v: number;
   granny_c: number;
   kind: 'photo' | 'video';
@@ -38,6 +42,71 @@ const caption = ref('');
 const albumChoice = ref('');
 const newAlbum = ref('');
 const place = ref('');
+const uploadPlace = ref<SavedPlace | null>(null);
+const uploadPlaceBusy = ref(false);
+const currentPlaceBusy = ref(false);
+const editPlaceBusy = ref(false);
+const currentPlaceQuery = ref('');
+const currentPlace = ref<SavedPlace | null>(null);
+const currentPlaceStatus = ref('');
+const currentPlaceSaving = ref(false);
+const editingLocation = ref<string>();
+const editLocationQuery = ref('');
+const editLocationPlace = ref<SavedPlace | null>(null);
+const editLocationSaving = ref(false);
+const editLocationError = ref('');
+
+async function loadCurrentPlace() {
+  try {
+    const settings = await travelRequest<TravelSettings>('/api/travel');
+    currentPlace.value = settings.current;
+    currentPlaceQuery.value = settings.current?.label ?? '';
+  } catch {
+    currentPlaceStatus.value = 'Could not load the family location.';
+  }
+}
+
+async function saveCurrentPlace(clear = false) {
+  if (currentPlaceSaving.value || currentPlaceBusy.value || (!clear && !currentPlace.value)) return;
+  currentPlaceSaving.value = true;
+  try {
+    const result = await travelRequest<Pick<TravelSettings, 'current'>>('/api/admin/travel/current', {
+      placeId: clear ? null : currentPlace.value?.id,
+    });
+    currentPlace.value = result.current;
+    currentPlaceQuery.value = result.current?.label ?? '';
+    currentPlaceStatus.value = clear ? 'Using the default family location.' : 'Family location updated.';
+  } catch (failure) {
+    currentPlaceStatus.value = (failure as Error).message;
+  } finally {
+    currentPlaceSaving.value = false;
+  }
+}
+
+function editPlace(item: Entry) {
+  editingLocation.value = item.id;
+  editLocationQuery.value = item.location;
+  editLocationPlace.value = item.place ?? null;
+  editLocationError.value = '';
+}
+
+async function saveMemoryPlace(item: Entry) {
+  if (editLocationSaving.value || editPlaceBusy.value) return;
+  editLocationSaving.value = true;
+  editLocationError.value = '';
+  try {
+    const result = await travelRequest<Pick<Entry, 'location' | 'place'>>(`/api/admin/travel/memories/${item.id}`, {
+      location: editLocationQuery.value, placeId: editLocationPlace.value?.id ?? null,
+    });
+    item.location = result.location;
+    item.place = result.place;
+    editingLocation.value = undefined;
+  } catch (failure) {
+    editLocationError.value = (failure as Error).message;
+  } finally {
+    editLocationSaving.value = false;
+  }
+}
 const selected = ref<File>();
 const selectedThumb = ref<Blob>();
 const isVideo = computed(() => !!selected.value && videoTypes.includes(selected.value.type));
@@ -376,7 +445,7 @@ async function choosePhoto(event: Event) {
 }
 
 async function publish() {
-  if (saving.value || checkingPhoto.value) return;
+  if (saving.value || checkingPhoto.value || uploadPlaceBusy.value) return;
   error.value = '';
   status.value = '';
   if (!selected.value || !recipients.value.length) {
@@ -390,7 +459,7 @@ async function publish() {
     let response: Response;
     if (isVideo.value) {
       const query = new URLSearchParams({
-        caption: caption.value, album: albumName.value, location: place.value, orientation: orientation.value, sender,
+        caption: caption.value, album: albumName.value, location: place.value, placeId: uploadPlace.value?.id ?? '', orientation: orientation.value, sender,
       });
       recipients.value.forEach(recipient => query.append('recipient', recipient));
       response = await fetch(sitePath(`/api/admin/videos?${query}`), {
@@ -405,6 +474,7 @@ async function publish() {
       form.set('sender', sender);
       form.set('album', albumName.value);
       form.set('location', place.value);
+      if (uploadPlace.value) form.set('placeId', uploadPlace.value.id);
       recipients.value.forEach(recipient => form.append('recipient', recipient));
       response = await fetch(sitePath('/api/admin/photos'), {
         method: 'POST', headers: { 'X-Bookers-Upload': '1' }, body: form,
@@ -425,6 +495,7 @@ async function publish() {
     albumChoice.value = '';
     newAlbum.value = '';
     place.value = '';
+    uploadPlace.value = null;
     asZ.value = false;
     share.value = false;
     history.replaceState(null, '', sitePath('/admin'));
@@ -477,13 +548,11 @@ async function publish() {
         <label v-if="albumChoice === NEW_ALBUM">New album name
           <input v-model="newAlbum" required maxlength="100" placeholder="For example, Family adventures" :disabled="saving" />
         </label>
-        <label>Location <span class="admin-subtle">(optional)</span>
-          <input v-model="place" maxlength="100" placeholder="Where was this taken?" :disabled="saving" />
-        </label>
+        <PlacePicker v-model:query="place" v-model:place="uploadPlace" v-model:busy="uploadPlaceBusy" :disabled="saving" />
         <p>Posting as <strong>{{ account }}</strong></p>
         <label class="as-z"><input v-model="asZ" type="checkbox" :disabled="saving" /> Send as Z instead</label>
         <p v-if="error" class="admin-error" role="alert">{{ error }}</p>
-        <button class="admin-primary" :disabled="saving || checkingPhoto">
+        <button class="admin-primary" :disabled="saving || checkingPhoto || uploadPlaceBusy">
           {{ saving ? isVideo ? 'Uploading video…' : 'Sharing…' : 'Share memory' }} <ArrowRight v-if="!saving" />
         </button>
       </form>
@@ -550,6 +619,17 @@ async function publish() {
                     <option :value="NEW_ALBUM">Add a new album…</option>
                   </select>
                 </label>
+                <button v-if="!managing && editingLocation !== item.id" type="button" class="text-button"
+                  :aria-label="`Edit location for ${item.caption}`" @click="editPlace(item)">
+                  {{ item.location ? 'Edit location' : 'Add location' }}
+                </button>
+                <div v-if="!managing && editingLocation === item.id" class="memory-place-edit">
+                  <PlacePicker v-model:query="editLocationQuery" v-model:place="editLocationPlace" v-model:busy="editPlaceBusy"
+                    :disabled="editLocationSaving" label="Memory location" />
+                  <button type="button" :disabled="editLocationSaving || editPlaceBusy" @click="saveMemoryPlace(item)">Save location</button>
+                  <button type="button" :disabled="editLocationSaving" @click="editingLocation = undefined">Cancel</button>
+                  <p v-if="editLocationError" class="admin-error" role="alert">{{ editLocationError }}</p>
+                </div>
                 <button v-if="!managing" type="button" class="row-delete" :disabled="deleting" :aria-label="`Delete ${item.caption}`"
                   @click="deleteMemories([item])">Delete</button>
               </div>
@@ -561,6 +641,19 @@ async function publish() {
             <button type="button" :disabled="currentPage === pageCount" @click="page = currentPage + 1">Next</button>
           </nav>
         </template>
+      </section>
+      <section class="admin-previews" aria-labelledby="family-location-heading">
+        <h2 id="family-location-heading">Family location</h2>
+        <details class="family-location-box" @toggle="($event.target as HTMLDetailsElement).open && loadCurrentPlace()">
+          <summary>Set where we are now</summary>
+          <PlacePicker v-model:query="currentPlaceQuery" v-model:place="currentPlace" v-model:busy="currentPlaceBusy"
+            :disabled="currentPlaceSaving" label="Current city or region" />
+          <div class="place-actions">
+            <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy || !currentPlace" @click="saveCurrentPlace()">Save family location</button>
+            <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy" @click="saveCurrentPlace(true)">Use default</button>
+          </div>
+          <p v-if="currentPlaceStatus" role="status">{{ currentPlaceStatus }}</p>
+        </details>
       </section>
       <section class="admin-previews" aria-labelledby="previews-heading">
         <h2 id="previews-heading">Tablet previews</h2>

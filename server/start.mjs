@@ -13,7 +13,12 @@ const https = process.env.BOOKERS_HTTPS !== '0';
 if (!https && !['localhost', '127.0.0.1', '::1'].includes(host)) {
   throw new Error('Insecure HTTP is available only on the local machine.');
 }
-const api = photoApi(process.env.BOOKERS_PHOTO_DB || '.bookers/photos.sqlite', { https, cookiePath: base ? base + '/' : '/' });
+const api = photoApi(process.env.BOOKERS_PHOTO_DB || '.bookers/photos.sqlite', {
+  https, cookiePath: base ? base + '/' : '/',
+  geocoderUrl: process.env.BOOKERS_GEOCODER_URL,
+  tileUrl: process.env.BOOKERS_MAP_TILES,
+  tileAttribution: process.env.BOOKERS_MAP_ATTRIBUTION,
+});
 const contentTypes = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
