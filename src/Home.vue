@@ -4,6 +4,9 @@ import { ArrowRight, ChevronLeft, ChevronRight, House, Image, Mail, Map as MapIc
 import { departure, memories, photo, still, texas, thailand, travelDemoMemories } from './demo';
 
 import type { Memory } from './demo';
+import MailboxLetter from './MailboxLetter.vue';
+import { mailboxRequest } from './mailboxApi';
+import type { MailboxNote } from './mailboxApi';
 import { sitePath } from './paths';
 import { currentTravelPlace, groupTravelMemories } from './travels';
 import type { TravelPlace, TravelSettings } from './travels';
@@ -19,13 +22,16 @@ const fullPortraitPreview = params.get('portrait') === 'full';
 const samplePortrait = memories.findIndex(memory => memory.orientation === 'portrait' && !memory.companion);
 const now = ref(new Date());
 const featured = ref(fullPortraitPreview ? samplePortrait : 0);
-const opened = ref(false);
 const dialog = ref<HTMLDialogElement>();
 const notice = ref<'Mailbox' | 'Call Z'>('Mailbox');
-const panelText = {
-  Mailbox: 'A little hello for you! Love, Z',
-  'Call Z': 'Calling is simulated in this preview.',
-};
+const notes = ref<MailboxNote[]>([]);
+const mailboxLoading = ref(false);
+const mailboxError = ref('');
+const unreadNotes = computed(() => notes.value.filter(note => !note.read).length);
+const mailboxProfile = grannyC ? 'c' : 'v';
+const mailboxPath = `/api/mailbox?granny=${mailboxProfile}`;
+const openedNotes = ref<number[]>([]);
+const acknowledgedNotes = new Set<number>();
 
 const beforeDeparture = computed(() => +now.value < departure);
 const zone = computed(() => beforeDeparture.value ? texas : thailand);
@@ -254,6 +260,84 @@ let photoTimer: number;
 let swipeTimer: number;
 let swipePausedUntil = 0;
 
+// --- Idle picture frame (M7) ---
+const idleTimeoutMs = 5 * 60 * 1000; // 5 minutes of inactivity
+const frameIntervalMs = 8000; // rotate every 8 seconds
+const idle = ref(false);
+const frameIndex = ref(0);
+let idleTimer: number;
+let frameTimer: number;
+let wakeLock: WakeLockSentinel | null = null;
+const framePhotos = computed(() => photoUploads.value.length ? photoUploads.value : memories.filter(m => m.kind !== 'video'));
+const framePhoto = computed(() => framePhotos.value[frameIndex.value % framePhotos.value.length] ?? memories[0]);
+
+function resetIdleTimer() {
+  // If a video is playing, don't start the idle timer
+  if (document.querySelector('video:not([paused])')) return;
+  window.clearTimeout(idleTimer);
+  if (idle.value) {
+    idle.value = false;
+    releaseWakeLock();
+  }
+  idleTimer = window.setTimeout(enterIdle, idleTimeoutMs);
+}
+
+function enterIdle() {
+  if (viewer.value?.open || dialog.value?.open) {
+    // Don't idle while a viewer or dialog is open; reschedule
+    resetIdleTimer();
+    return;
+  }
+  // Don't idle during video playback
+  if (document.querySelector('video:not([paused])')) {
+    resetIdleTimer();
+    return;
+  }
+  idle.value = true;
+  frameIndex.value = Math.floor(Math.random() * framePhotos.value.length);
+  startFrameRotation();
+  requestWakeLock();
+}
+
+function startFrameRotation() {
+  window.clearInterval(frameTimer);
+  // Always rotate in the picture frame, even with reduced-motion (the crossfade is gentle).
+  frameTimer = window.setInterval(() => {
+    if (!idle.value || document.hidden) return;
+    frameIndex.value = (frameIndex.value + 1) % framePhotos.value.length;
+  }, frameIntervalMs);
+}
+
+function exitIdle() {
+  idle.value = false;
+  window.clearInterval(frameTimer);
+  releaseWakeLock();
+  resetIdleTimer();
+}
+
+async function requestWakeLock() {
+  if (!('wakeLock' in navigator)) return;
+  try { wakeLock = await navigator.wakeLock.request('screen'); }
+  catch { /* Wake Lock not available or denied */ }
+}
+
+function releaseWakeLock() {
+  wakeLock?.release().catch(() => {});
+  wakeLock = null;
+}
+
+// Re-request wake lock when returning to the tab (browsers release it on visibility change)
+function handleVisibilityForWakeLock() {
+  if (document.hidden) return;
+  if (idle.value) requestWakeLock();
+}
+
+const idleEvents = ['pointerdown', 'pointermove', 'keydown', 'scroll', 'touchstart'] as const;
+
+// Expose idle controls for automated testing (entering idle is harmless; a tap exits it).
+(window as any).__bookers_enterIdle = enterIdle;
+(window as any).__bookers_exitIdle = exitIdle;
+
 function pauseAutoSlide() {
   swipePausedUntil = Date.now() + 12000;
 }
@@ -301,29 +385,72 @@ function selectPhoto(memory: Memory) {
   startRotation();
 }
 
+async function refreshMailbox() {
+  if (mailboxLoading.value || document.hidden) return;
+  mailboxLoading.value = true;
+  mailboxError.value = '';
+  try {
+    const received = await mailboxRequest<MailboxNote[]>(mailboxPath, undefined, feedRequest.signal);
+    notes.value = received.map(note => acknowledgedNotes.has(note.id) ? { ...note, read: true } : note);
+  } catch {
+    mailboxError.value = 'Could not refresh your notes. Try again in a moment.';
+  } finally {
+    mailboxLoading.value = false;
+  }
+}
+
+async function openMessage(note: MailboxNote) {
+  openedNotes.value = [...openedNotes.value, note.id];
+  if (note.read) return;
+  try {
+    // Admin previews track opened letters locally without changing a paired tablet's mailbox.
+    if (props.profile) await mailboxRequest('/api/mailbox/read', { id: note.id }, feedRequest.signal);
+    acknowledgedNotes.add(note.id);
+    notes.value = notes.value.map(item => item.id === note.id ? { ...item, read: true } : item);
+  } catch {
+    mailboxError.value = 'Could not mark this message as read.';
+  }
+}
+
+function refreshDashboard() {
+  void refreshFamilyPhotos();
+  void refreshMailbox();
+}
+
 function showNotice(title: typeof notice.value) {
   notice.value = title;
-  if (title === 'Mailbox') opened.value = true;
+  openedNotes.value = [];
   dialog.value?.showModal();
+  if (title === 'Mailbox') void refreshMailbox();
 }
 
 onMounted(() => {
   if (travelDemo) void openTravelMap();
-  void refreshFamilyPhotos();
-  feedTimer = window.setInterval(refreshFamilyPhotos, 10000);
-  document.addEventListener('visibilitychange', refreshFamilyPhotos);
+  refreshDashboard();
+  feedTimer = window.setInterval(refreshDashboard, 10000);
+  document.addEventListener('visibilitychange', refreshDashboard);
+  document.addEventListener('visibilitychange', handleVisibilityForWakeLock);
   clockTimer = window.setInterval(() => { now.value = new Date(); }, 1000);
   startRotation();
   motion.addEventListener('change', startRotation);
+  // Start idle timer and listen for activity
+  resetIdleTimer();
+  for (const event of idleEvents) window.addEventListener(event, resetIdleTimer, { passive: true });
 });
 onUnmounted(() => {
   feedRequest.abort();
   window.clearInterval(feedTimer);
-  document.removeEventListener('visibilitychange', refreshFamilyPhotos);
+  document.removeEventListener('visibilitychange', refreshDashboard);
+  document.removeEventListener('visibilitychange', handleVisibilityForWakeLock);
   window.clearInterval(clockTimer);
   window.clearInterval(photoTimer);
   window.clearInterval(swipeTimer);
   motion.removeEventListener('change', startRotation);
+  // Idle cleanup
+  window.clearTimeout(idleTimer);
+  window.clearInterval(frameTimer);
+  for (const event of idleEvents) window.removeEventListener(event, resetIdleTimer);
+  releaseWakeLock();
 });
 </script>
 
@@ -348,7 +475,7 @@ onUnmounted(() => {
           <h1>{{ greeting }}</h1>
           <p>Life by the Bookers</p>
         </div>
-        <button class="mail" @click="showNotice('Mailbox')"><Mail /> Mailbox{{ opened ? '' : ' (1)' }}</button>
+        <button class="mail" @click="showNotice('Mailbox')"><Mail /> Mailbox{{ unreadNotes ? ' (' + unreadNotes + ')' : '' }}</button>
       </header>
 
       <div class="feature-row">
@@ -414,7 +541,7 @@ onUnmounted(() => {
           <p v-else-if="view === 'albums'">Our memories, together.</p>
           <p v-else>{{ countLabel(collectionMemories) }}</p>
         </div>
-        <button class="mail" @click="showNotice('Mailbox')"><Mail /> Mailbox{{ opened ? '' : ' (1)' }}</button>
+        <button class="mail" @click="showNotice('Mailbox')"><Mail /> Mailbox{{ unreadNotes ? ' (' + unreadNotes + ')' : '' }}</button>
       </header>
       <TravelMap v-if="view === 'travels'" :places="travelPlaces" :selected="selectedPlace"
         :current="defaultCurrent" :settings="travelSettings" @find="openTravelMap(true)" @select="openPlaceKey = $event"
@@ -474,10 +601,32 @@ onUnmounted(() => {
       </template>
     </dialog>
 
-    <dialog ref="dialog" @click.self="dialog?.close()">
+    <dialog ref="dialog" :class="{ 'mailbox-dialog': notice === 'Mailbox' }"
+      :aria-label="notice" @click.self="dialog?.close()">
       <h2>{{ notice }}</h2>
-      <p>{{ panelText[notice] }}</p>
+      <template v-if="notice === 'Mailbox'">
+        <p v-if="mailboxError" role="status">{{ mailboxError }}</p>
+        <p v-else-if="mailboxLoading && !notes.length" role="status">Opening your mailbox…</p>
+        <p v-else-if="!notes.length">No notes yet.</p>
+        <ul v-if="notes.length" class="mailbox-notes" aria-label="Notes from your family">
+          <li v-for="note in notes" :key="note.id">
+            <MailboxLetter :note="note" :profile="mailboxProfile" :opened="openedNotes.includes(note.id)"
+              @open="openMessage(note)" />
+          </li>
+        </ul>
+      </template>
+      <p v-else>Calling is simulated in this preview.</p>
       <form method="dialog"><button autofocus>Close</button></form>
     </dialog>
+
+    <Transition name="frame-fade">
+      <div v-if="idle" class="idle-frame" role="presentation" aria-label="Picture frame — tap to return" @pointerdown.prevent="exitIdle">
+        <img :key="framePhoto.image" :src="photo(framePhoto.image)" :alt="framePhoto.alt" />
+        <footer class="frame-caption">
+          <strong>{{ framePhoto.caption }}</strong>
+          <small>Tap anywhere to return</small>
+        </footer>
+      </div>
+    </Transition>
   </div>
 </template>
