@@ -156,12 +156,11 @@
   min-height: 48px;
   padding: 8px;
   border-radius: 9px;
-  background: #f8ebce;
-  color: #513915;
+  background: var(--admin-gold);
+  color: #291811;
   font-size: .875rem;
   font-weight: 700;
 }
-.preview-links a:last-child { background: #dff5ee; color: #204a3d; }
 
 .admin-sign-out {
   min-height: 44px;
@@ -175,11 +174,11 @@
 .preview-links button {
   min-height: 44px;
   border-radius: 9px;
-  background: #f8ebce;
-  color: #513915;
+  background: var(--admin-gold);
+  color: #291811;
   font-weight: 700;
 }
-.preview-links button:last-child { background: #dff5ee; color: #204a3d; }
+.preview-links a:last-child, .preview-links button:last-child { background: var(--admin-orange); }
 .pair-code {
   display: grid;
   gap: 6px;
