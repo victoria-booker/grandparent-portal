@@ -96,6 +96,14 @@ describe('the Family Album on the tablet', { skip: !chromePath && 'Chrome not fo
     assert.match(viewer, /Victoria/);
     assert.match(viewer, /\d of 3/);
     assert.equal(await tablet.ev(`document.activeElement?.innerText?.trim()`), 'Back to album');
+    await tablet.waitForText('Ask your family to connect your phone.');
+    assert(await tablet.ev("document.querySelector('.phone-send-button').disabled"));
+    assert(await tablet.ev(`(() => {
+      const send = document.querySelector('.phone-send-button').getBoundingClientRect();
+      const download = document.querySelector('.viewer-download').getBoundingClientRect();
+      const hint = document.querySelector('.phone-send-hint').getBoundingClientRect();
+      return Math.abs(send.top - download.top) < 1 && hint.top >= Math.max(send.bottom, download.bottom);
+    })()`));
   });
 
   it('steps with the buttons and the arrow keys, wrapping around', async () => {

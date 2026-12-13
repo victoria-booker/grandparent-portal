@@ -2,7 +2,10 @@
 body { margin: 0; font-family: Inter, Arial, sans-serif; }
 button { font: inherit; color: inherit; cursor: pointer; border: 0; }
 a { color: var(--link); text-decoration: none; }
-a:hover { text-decoration: underline; }
+.album-actions a:hover, .location-info a:hover, .travel-gallery-nav a:hover {
+  color: color-mix(in srgb, var(--link) 75%, var(--ink));
+}
+.viewer-download:hover { filter: brightness(1.12); }
 button:focus-visible, a:focus-visible { outline: 3px solid #f5a93b; outline-offset: 2px; }
 img { display: block; width: 100%; height: 100%; object-fit: cover; }
 h1, h2, p, figure { margin: 0; }
@@ -338,13 +341,13 @@ dialog.viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) aut
 .album-grid button:not(:has(img)) .play-badge { inset: 0; margin: auto; width: 3.4em; height: 3.4em; }
 .viewer footer { display: grid; gap: .3rem; padding: 1rem 1.25rem 1.5rem; text-align: center; }
 .viewer footer strong { font-size: 1.2rem; }
+.viewer-photo-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; margin-top: .25rem; }
 .viewer-download {
   justify-self: center;
   display: inline-flex;
   align-items: center;
   gap: .45em;
   min-height: 44px;
-  margin-top: .25rem;
   padding: .45em .85em;
   border-radius: .5em;
   background: var(--action);

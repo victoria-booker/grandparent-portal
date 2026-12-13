@@ -4,8 +4,10 @@ import { ArrowRight, Check, ChevronLeft, ChevronRight, Download, House, Image, M
 import { departure, memories, photo, still, texas, thailand, travelDemoMemories } from './demo';
 
 import type { Memory } from './demo';
+import SendToPhoneButton from './SendToPhoneButton.vue';
 import AlbumThumbnail from './AlbumThumbnail.vue';
 import MailboxLetter from './MailboxLetter.vue';
+import { calendarDay, memoryDateLabel } from './memoryDate';
 import { mailboxAttachmentPath, mailboxRequest } from './mailboxApi';
 import type { MailboxNote } from './mailboxApi';
 import { sitePath } from './paths';
@@ -32,6 +34,7 @@ const mailboxLoading = ref(false);
 const mailboxError = ref('');
 const unreadNotes = computed(() => notes.value.filter(note => !note.read).length);
 const mailboxProfile = grannyC ? 'c' : 'v';
+const phoneDeliveryReady = ref<boolean>();
 const mailboxPath = `/api/mailbox?granny=${mailboxProfile}`;
 const openedNotes = ref<number[]>([]);
 const mailboxPageSize = 10;
@@ -41,6 +44,7 @@ const acknowledgedNotes = new Set<number>();
 
 const beforeDeparture = computed(() => +now.value < departure);
 const zone = computed(() => beforeDeparture.value ? texas : thailand);
+const familyToday = computed(() => calendarDay(now.value, zone.value));
 const clock = computed(() => new Intl.DateTimeFormat('en-US', {
   timeZone: zone.value, hour: 'numeric', minute: '2-digit',
 }).format(now.value));
@@ -96,9 +100,7 @@ const libraryMemories = computed(() => [
 const hero = computed(() => familyMemories.value[featured.value] ?? memories[0]);
 const fullPortrait = computed(() => fullPortraitPreview && hero.value.orientation === 'portrait');
 function memoryDate(memory: Memory) {
-  return memory.created
-    ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: zone.value }).format(new Date(memory.created))
-    : 'Dec 12, 2026';
+  return memoryDateLabel(memory.created ?? '2026-12-12T12:00:00Z', familyToday.value, zone.value);
 }
 const photoDate = computed(() => memoryDate(hero.value));
 let feedLoading = false;
@@ -471,6 +473,17 @@ async function openMessage(note: MailboxNote) {
   }
 }
 
+async function loadPhoneDelivery() {
+  try {
+    const response = await fetch(sitePath(`/api/send-to-phone?granny=${mailboxProfile}`), { signal: feedRequest.signal });
+    if (!response.ok) return;
+    const result = await response.json();
+    phoneDeliveryReady.value = result.ready === true;
+  } catch {
+    // Keep the action disabled until the portal can confirm it is set up.
+  }
+}
+
 async function loadSettings() {
   try {
     const response = await fetch(sitePath('/api/settings'), { signal: feedRequest.signal });
@@ -507,6 +520,7 @@ function showNotice(title: typeof notice.value) {
 onMounted(() => {
   if (travelDemo) void openTravelMap();
   void loadSettings();
+  void loadPhoneDelivery();
   refreshDashboard();
   feedTimer = window.setInterval(refreshDashboard, 10000);
   document.addEventListener('visibilitychange', refreshDashboard);
@@ -716,9 +730,13 @@ onUnmounted(() => {
         <footer>
           <strong>{{ viewed.caption }}</strong>
           <span>{{ viewed.sender }} · {{ memoryDate(viewed) }}<template v-if="viewed.location"> · {{ viewed.location }}</template></span>
-          <a class="viewer-download" :href="viewerDownload.href" :download="viewerDownload.name">
-            <Download aria-hidden="true" /> {{ viewed.kind === 'video' ? 'Download video' : 'Download photo' }}
-          </a>
+          <div class="viewer-photo-actions">
+            <SendToPhoneButton v-if="viewed.kind !== 'video'" :key="viewed.image"
+              :image="viewed.image" :profile="mailboxProfile" :ready="phoneDeliveryReady" />
+            <a class="viewer-download" :href="viewerDownload.href" :download="viewerDownload.name">
+              <Download aria-hidden="true" /> {{ viewed.kind === 'video' ? 'Download video' : 'Download photo' }}
+            </a>
+          </div>
         </footer>
       </template>
     </dialog>
@@ -732,7 +750,8 @@ onUnmounted(() => {
         <p v-else-if="!notes.length">No notes yet.</p>
         <ul v-if="notes.length" class="mailbox-notes" aria-label="Notes from your family">
           <li v-for="note in visibleNotes" :key="note.id">
-            <MailboxLetter :note="note" :profile="mailboxProfile" :opened="openedNotes.includes(note.id)"
+            <MailboxLetter :note="note" :profile="mailboxProfile" :phone-delivery-ready="phoneDeliveryReady" :opened="openedNotes.includes(note.id)"
+              :date-label="memoryDateLabel(note.created, familyToday, zone)"
               @open="openMessage(note)" />
           </li>
           <li v-if="visibleNoteCount < notes.length">

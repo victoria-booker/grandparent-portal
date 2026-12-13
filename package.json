@@ -1,12 +1,15 @@
 {
   "dependencies": {
     "@vitejs/plugin-vue": "^6.1.1",
+    "busboy": "1.6.0",
     "leaflet": "1.9.4",
     "lucide-vue-next": "^0.577.0",
+    "sharp": "0.34.5",
     "typescript": "^5.9.3",
     "vite": "^7.3.8",
     "vue": "^3.5.47",
-    "vue-tsc": "^3.4.1"
+    "vue-tsc": "^3.4.1",
+    "zip-stream": "7.0.2"
   },
   "name": "bookers-family-tablet",
   "type": "module",

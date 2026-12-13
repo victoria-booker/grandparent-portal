@@ -7,6 +7,7 @@ import { albumDownload } from './album-download.mjs';
 import { accessRoutes, getSession, json, openDatabase } from './access.mjs';
 import { isJpeg, photoMime, videoMime } from './media-types.mjs';
 import { initMailbox, mailboxRoute } from './mailbox.mjs';
+import { phoneDelivery } from './send-to-phone.mjs';
 import { initTravel, savedPlace, travelRoutes } from './travel.mjs';
 
 const maxPhotoBytes = 12 * 1024 * 1024;
@@ -22,10 +23,11 @@ class Rejected extends Error {
   }
 }
 
-export function photoApi(path, { https = false, cookiePath = '/', ...mapOptions } = {}) {
+export function photoApi(path, { https = false, cookiePath = '/', whatsapp, ...mapOptions } = {}) {
   let db;
   const access = accessRoutes({ https, cookiePath });
   const travel = travelRoutes(mapOptions);
+  const sendToPhone = phoneDelivery(whatsapp);
   function connection() {
     if (db) return db;
     db = openDatabase(path);
@@ -222,6 +224,9 @@ export function photoApi(path, { https = false, cookiePath = '/', ...mapOptions 
     }
     const session = getSession(connection(), req);
     if (!session) return json(res, 401, { error: 'Sign in or pair this tablet first.' });
+    if (url.pathname === '/api/send-to-phone') {
+      return sendToPhone(connection(), req, res, session, mediaDir);
+    }
     if (url.pathname === '/api/album-download') {
       return albumDownload(connection(), req, res, session, mediaDir);
     }

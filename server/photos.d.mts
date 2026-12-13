@@ -1,2 +1,3 @@
 import type { Connect } from 'vite';
-export function photoApi(path: string, options?: { https?: boolean; cookiePath?: string; geocoderUrl?: string; tileUrl?: string; tileAttribution?: string }): Connect.NextHandleFunction;
+import type { WhatsAppConfig } from './send-to-phone.mjs';
+export function photoApi(path: string, options?: { https?: boolean; whatsapp?: WhatsAppConfig; cookiePath?: string; geocoderUrl?: string; tileUrl?: string; tileAttribution?: string }): Connect.NextHandleFunction;

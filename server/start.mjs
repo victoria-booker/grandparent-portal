@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join } from 'node:path';
 import { photoApi } from './photos.mjs';
+import { whatsappConfig } from './send-to-phone.mjs';
 
 const root = new URL('../dist/', import.meta.url);
 const host = process.env.BOOKERS_HOST || '127.0.0.1';
@@ -14,6 +15,7 @@ if (!https && !['localhost', '127.0.0.1', '::1'].includes(host)) {
   throw new Error('Insecure HTTP is available only on the local machine.');
 }
 const api = photoApi(process.env.BOOKERS_PHOTO_DB || '.bookers/photos.sqlite', {
+  whatsapp: whatsappConfig(process.env),
   https, cookiePath: base ? base + '/' : '/',
   geocoderUrl: process.env.BOOKERS_GEOCODER_URL,
   tileUrl: process.env.BOOKERS_MAP_TILES,
@@ -36,7 +38,7 @@ async function serve(req, res) {
   if (!['GET', 'HEAD'].includes(req.method)) return notFound(res);
   const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
   const asset = /^(?:\/assets\/[\w.-]+|\/photos\/[\w.-]+)$/.test(pathname);
-  const page = ['/', '/admin', '/admin/share', '/pair'].includes(pathname);
+  const page = ['/', '/admin', '/admin/share', '/admin/note', '/pair'].includes(pathname);
   if (!asset && !page) return notFound(res);
   const filename = asset ? pathname.slice(1) : 'index.html';
   const type = contentTypes[extname(filename)];

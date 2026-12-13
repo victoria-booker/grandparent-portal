@@ -279,7 +279,9 @@
 .library-bar button:disabled, .pager button:disabled, .row-delete:disabled { opacity: .5; }
 .danger, .row-delete { color: #a22432; border-color: #e0b4ba; }
 .row-delete { margin-top: 8px; }
-.text-button { min-height: 44px; padding: 0; background: transparent; color: var(--link); font: inherit; text-decoration: underline; }
+.text-button { min-height: 44px; padding: 0 .5em; border-radius: .4rem; background: transparent; color: var(--link); font: inherit; font-weight: 650; }
+.text-button:hover { background: #fcf0d9; }
+.admin-back:hover { color: var(--admin-green); }
 .pick { flex: none; width: 24px; height: 24px; accent-color: var(--admin-green); }
 .published li.chosen { border-color: var(--admin-gold); background: #fcf0d9; }
 .pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; color: var(--admin-muted); }
