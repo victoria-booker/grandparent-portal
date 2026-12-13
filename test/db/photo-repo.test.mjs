@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { after, before, describe, it } from 'node:test';
 import { openDatabase } from '../../server/db/schema.mjs';
-import { createPhotoRepository } from '../../server/db/PhotoRepository.mjs';
+import { createPhotoRepository } from '../../server/db/photo-repo.mjs';
 
 function fresh() {
   const dir = mkdtempSync(join(tmpdir(), 'bookers-photo-'));

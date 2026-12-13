@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { after, before, describe, it } from 'node:test';
 import { openDatabase, derive } from '../../server/db/schema.mjs';
-import { createSessionRepository } from '../../server/db/SessionRepository.mjs';
+import { createSessionRepository } from '../../server/db/session-repo.mjs';
 
 function fresh() {
   const dir = mkdtempSync(join(tmpdir(), 'bookers-session-'));

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { after, before, describe, it } from 'node:test';
 import { openDatabase } from '../../server/db/schema.mjs';
-import { createMailboxRepository } from '../../server/db/MailboxRepository.mjs';
+import { createMailboxRepository } from '../../server/db/mailbox-repo.mjs';
 
 function fresh() {
   const dir = mkdtempSync(join(tmpdir(), 'bookers-mailbox-'));
