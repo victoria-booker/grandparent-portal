@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ArrowLeft, ArrowRight, ImagePlus, Images, Tablet } from 'lucide-vue-next';
+import { ArrowLeft, ArrowRight, ImagePlus, Images, Tablet, Video } from 'lucide-vue-next';
 import { accessRequest } from './access';
 import { pagePath, sitePath } from './paths';
 import './admin.css';
@@ -15,7 +15,14 @@ interface Entry {
   location: string;
   granny_v: number;
   granny_c: number;
+  kind: 'photo' | 'video';
+  has_thumb: number;
 }
+const photoTypes = ['image/jpeg', 'image/png', 'image/webp'];
+const videoTypes = ['video/mp4', 'video/quicktime', 'video/webm'];
+const maxPhotoMb = 12;
+const maxVideoMb = 150;
+const NEW_ALBUM = '__new__';
 const share = ref(pagePath === '/admin/share');
 const items = ref<Entry[]>([]);
 const recipients = ref(['c', 'v']);
@@ -28,14 +35,27 @@ const paired = ref({ v: false, c: false });
 const unpairing = ref(false);
 const asZ = ref(false);
 const caption = ref('');
-const album = ref('');
+const albumChoice = ref('');
+const newAlbum = ref('');
 const place = ref('');
 const selected = ref<File>();
+const selectedThumb = ref<Blob>();
+const isVideo = computed(() => !!selected.value && videoTypes.includes(selected.value.type));
 const photoPreview = ref('');
-watch(selected, (file, _, cleanup) => {
-  photoPreview.value = file ? URL.createObjectURL(file) : '';
+watch(selectedThumb, (blob, _, cleanup) => {
+  photoPreview.value = blob ? URL.createObjectURL(blob) : '';
   const url = photoPreview.value;
   if (url) cleanup(() => URL.revokeObjectURL(url));
+});
+const albumName = computed(() => albumChoice.value === NEW_ALBUM ? newAlbum.value.trim() : albumChoice.value);
+// Newest album first; the name keeps the spelling of its oldest photo.
+const albumOptions = computed(() => {
+  const names = new Map<string, string>();
+  for (const item of items.value) {
+    const name = item.album.trim();
+    if (name) names.set(name.toLowerCase(), name);
+  }
+  return [...names.values()];
 });
 const orientation = ref('landscape');
 const status = ref('');
@@ -110,6 +130,187 @@ async function signOut() {
   }
 }
 
+// Small previews keep the tablet quick: the browser makes them while you share.
+const thumbEdge = 640;
+function drawThumb(source: CanvasImageSource, width: number, height: number) {
+  const scale = Math.min(1, thumbEdge / Math.max(width, height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const context = canvas.getContext('2d');
+  if (!context) return Promise.resolve(null);
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.8));
+}
+
+// Best effort: some phones will not decode a video in the page, and the video can still be shared.
+async function videoPoster(url: string) {
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'auto';
+  const ready = (event: 'loadeddata' | 'seeked') => new Promise<void>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error('timeout')), 8000);
+    video.addEventListener(event, () => { window.clearTimeout(timer); resolve(); }, { once: true });
+    video.addEventListener('error', () => { window.clearTimeout(timer); reject(new Error('unplayable')); }, { once: true });
+  });
+  try {
+    const loaded = ready('loadeddata');
+    video.src = url;
+    await loaded;
+    const seeked = ready('seeked');
+    video.currentTime = Math.min(1, (video.duration || 2) / 2);
+    await seeked;
+    const thumb = await drawThumb(video, video.videoWidth, video.videoHeight);
+    return thumb ? { thumb, width: video.videoWidth, height: video.videoHeight } : null;
+  } catch {
+    return null;
+  } finally {
+    video.removeAttribute('src');
+    video.load();
+  }
+}
+
+async function uploadThumb(id: string, thumb: Blob) {
+  const response = await fetch(sitePath(`/api/admin/photos/${id}/thumb`), {
+    method: 'POST', headers: { 'X-Bookers-Upload': '1', 'Content-Type': 'image/jpeg' }, body: thumb,
+  });
+  if (!response.ok) throw new Error();
+}
+
+const manageError = ref('');
+const manageNote = ref('');
+const NO_ALBUM_FILTER = '__none__';
+const pageSize = 10;
+const search = ref('');
+const albumFilter = ref('');
+const kindFilter = ref('');
+const page = ref(1);
+const managing = ref(false);
+const selection = ref<string[]>([]);
+const deleting = ref(false);
+
+const filtered = computed(() => {
+  const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const wanted = albumFilter.value.toLowerCase();
+  return items.value.filter(item => {
+    if (kindFilter.value && item.kind !== kindFilter.value) return false;
+    const album = item.album.trim().toLowerCase();
+    if (albumFilter.value === NO_ALBUM_FILTER ? album : albumFilter.value && album !== wanted) return false;
+    const haystack = [item.caption, item.album, item.location, item.sender].join(' ').toLowerCase();
+    return words.every(word => haystack.includes(word));
+  });
+});
+const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize)));
+const currentPage = computed(() => Math.min(page.value, pageCount.value));
+const visible = computed(() => filtered.value.slice((currentPage.value - 1) * pageSize, currentPage.value * pageSize));
+const hasFilters = computed(() => !!(search.value.trim() || albumFilter.value || kindFilter.value));
+const rangeLabel = computed(() => {
+  const total = filtered.value.length;
+  if (!total) return '0 memories';
+  const noun = hasFilters.value ? 'match' + (total === 1 ? '' : 'es') : total === 1 ? 'memory' : 'memories';
+  if (total <= pageSize) return `${total} ${noun}`;
+  const start = (currentPage.value - 1) * pageSize + 1;
+  return `${start}–${start + visible.value.length - 1} of ${total} ${noun}`;
+});
+watch([search, albumFilter, kindFilter], () => { page.value = 1; });
+function clearFilters() {
+  search.value = '';
+  albumFilter.value = '';
+  kindFilter.value = '';
+}
+function toggleManaging() {
+  managing.value = !managing.value;
+  selection.value = [];
+}
+function toggleSelected(id: string) {
+  selection.value = selection.value.includes(id) ? selection.value.filter(chosen => chosen !== id) : [...selection.value, id];
+}
+const pageSelected = computed(() => visible.value.length > 0 && visible.value.every(item => selection.value.includes(item.id)));
+function togglePage() {
+  const ids = visible.value.map(item => item.id);
+  selection.value = pageSelected.value
+    ? selection.value.filter(id => !ids.includes(id))
+    : [...new Set([...selection.value, ...ids])];
+}
+
+async function deleteMemories(targets: Entry[]) {
+  if (!targets.length || deleting.value) return;
+  const what = targets.length === 1 ? `“${targets[0].caption}”` : `${targets.length} memories`;
+  if (!window.confirm(`Delete ${what}? It will disappear from the tablets for good, and this can’t be undone.`)) return;
+  deleting.value = true;
+  manageError.value = '';
+  manageNote.value = '';
+  let failed = 0;
+  for (const item of targets) {
+    try {
+      const response = await fetch(sitePath(`/api/admin/photos/${item.id}`), { method: 'DELETE', headers: { 'X-Bookers-Upload': '1' } });
+      if (!response.ok && response.status !== 404) failed++;
+    } catch {
+      failed++;
+    }
+  }
+  await loadLibrary();
+  selection.value = selection.value.filter(id => items.value.some(item => item.id === id));
+  const removed = targets.length - failed;
+  if (removed) manageNote.value = `Deleted ${removed} ${removed === 1 ? 'memory' : 'memories'}.`;
+  if (failed) manageError.value = `Could not delete ${failed} of ${targets.length}. Try again.`;
+  deleting.value = false;
+}
+async function changeAlbum(item: Entry, event: Event) {
+  const select = event.target as HTMLSelectElement;
+  let name = select.value;
+  if (name === NEW_ALBUM) name = (window.prompt('Name the new album') ?? '').trim();
+  const current = item.album.trim();
+  if (!name && select.value === NEW_ALBUM) {
+    select.value = current; // cancelled
+    return;
+  }
+  if (name.toLowerCase() === current.toLowerCase()) {
+    select.value = current;
+    return;
+  }
+  manageError.value = '';
+  try {
+    const response = await fetch(sitePath(`/api/admin/photos/${item.id}/album`), {
+      method: 'POST', headers: { 'X-Bookers-Upload': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ album: name }),
+    });
+    if (!response.ok) throw new Error();
+    item.album = name;
+  } catch {
+    manageError.value = 'Could not change the album. Try again.';
+    select.value = current;
+  }
+}
+
+// Photos shared before thumbnails existed get one the first time the admin page opens.
+let backfilling = false;
+async function backfillThumbnails() {
+  if (backfilling) return;
+  backfilling = true;
+  try {
+    for (const item of [...items.value]) {
+      if (item.has_thumb || item.kind === 'video') continue;
+      try {
+        const response = await fetch(sitePath(`/api/photos/${item.id}?granny=${item.granny_v ? 'v' : 'c'}`));
+        if (!response.ok) continue;
+        const bitmap = await createImageBitmap(await response.blob());
+        const thumb = await drawThumb(bitmap, bitmap.width, bitmap.height);
+        bitmap.close();
+        if (!thumb) continue;
+        await uploadThumb(item.id, thumb);
+        item.has_thumb = 1;
+      } catch {
+        // Leave it for the next visit.
+      }
+    }
+  } finally {
+    backfilling = false;
+  }
+}
+
 async function loadLibrary() {
   try {
     const response = await fetch(sitePath('/api/admin/photos'));
@@ -120,29 +321,48 @@ async function loadLibrary() {
     libraryError.value = 'Could not load shared memories.';
   }
 }
-onMounted(loadLibrary);
+onMounted(async () => {
+  await loadLibrary();
+  void backfillThumbnails();
+});
 
 async function choosePhoto(event: Event) {
   const selection = ++fileSelection;
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   selected.value = undefined;
+  selectedThumb.value = undefined;
   error.value = '';
   checkingPhoto.value = false;
   if (!file) return;
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 12 * 1024 * 1024) {
-    error.value = 'Choose a JPEG, PNG, or WebP photo under 12 MB.';
+  const video = videoTypes.includes(file.type);
+  if (!video && !photoTypes.includes(file.type)) {
+    error.value = 'Choose a JPEG, PNG, or WebP photo, or an MP4, MOV, or WebM video.';
+    input.value = '';
+    return;
+  }
+  const limit = video ? maxVideoMb : maxPhotoMb;
+  if (file.size > limit * 1024 * 1024) {
+    error.value = `Choose a ${video ? 'video' : 'photo'} under ${limit} MB.`;
     input.value = '';
     return;
   }
   checkingPhoto.value = true;
   const url = URL.createObjectURL(file);
   try {
-    const image = new Image();
-    image.src = url;
-    await image.decode();
-    if (selection !== fileSelection) return;
-    orientation.value = image.naturalHeight > image.naturalWidth ? 'portrait' : 'landscape';
+    if (video) {
+      const poster = await videoPoster(url);
+      if (selection !== fileSelection) return;
+      orientation.value = poster && poster.height > poster.width ? 'portrait' : 'landscape';
+      selectedThumb.value = poster?.thumb;
+    } else {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      if (selection !== fileSelection) return;
+      orientation.value = image.naturalHeight > image.naturalWidth ? 'portrait' : 'landscape';
+      selectedThumb.value = (await drawThumb(image, image.naturalWidth, image.naturalHeight)) ?? undefined;
+    }
     selected.value = file;
   } catch {
     if (selection === fileSelection) {
@@ -164,27 +384,46 @@ async function publish() {
     return;
   }
   saving.value = true;
-  const form = new FormData();
-  form.set('photo', selected.value);
-  form.set('orientation', orientation.value);
-  form.set('caption', caption.value);
-  form.set('sender', asZ.value ? 'Z' : props.account);
-  form.set('album', album.value);
-  form.set('location', place.value);
-  recipients.value.forEach(recipient => form.append('recipient', recipient));
+  const sender = asZ.value ? 'Z' : props.account;
   const audience = everyone.value ? 'Granny C and Granny V' : recipients.value[0] === 'c' ? 'Granny C' : 'Granny V';
   try {
-    const response = await fetch(sitePath('/api/admin/photos'), {
-      method: 'POST', headers: { 'X-Bookers-Upload': '1' }, body: form,
-    });
+    let response: Response;
+    if (isVideo.value) {
+      const query = new URLSearchParams({
+        caption: caption.value, album: albumName.value, location: place.value, orientation: orientation.value, sender,
+      });
+      recipients.value.forEach(recipient => query.append('recipient', recipient));
+      response = await fetch(sitePath(`/api/admin/videos?${query}`), {
+        method: 'POST', headers: { 'X-Bookers-Upload': '1', 'Content-Type': selected.value.type }, body: selected.value,
+      });
+    } else {
+      const form = new FormData();
+      form.set('photo', selected.value);
+      if (selectedThumb.value) form.set('thumb', selectedThumb.value, 'thumb.jpg');
+      form.set('orientation', orientation.value);
+      form.set('caption', caption.value);
+      form.set('sender', sender);
+      form.set('album', albumName.value);
+      form.set('location', place.value);
+      recipients.value.forEach(recipient => form.append('recipient', recipient));
+      response = await fetch(sitePath('/api/admin/photos'), {
+        method: 'POST', headers: { 'X-Bookers-Upload': '1' }, body: form,
+      });
+    }
     if (!response.ok) {
-      const result = await response.json();
-      throw new Error(result.error);
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.error || 'Could not save the memory.');
+    }
+    if (isVideo.value && selectedThumb.value) {
+      // A missing poster only means the tablet shows a plain tile, so don't fail the share over it.
+      await uploadThumb((await response.json()).id, selectedThumb.value).catch(() => undefined);
     }
     status.value = `Memory shared with ${audience}.`;
     selected.value = undefined;
+    selectedThumb.value = undefined;
     caption.value = '';
-    album.value = '';
+    albumChoice.value = '';
+    newAlbum.value = '';
     place.value = '';
     asZ.value = false;
     share.value = false;
@@ -217,18 +456,26 @@ async function publish() {
         </fieldset>
         <label class="upload-field">
           <img v-if="photoPreview" :src="photoPreview" alt="" />
+          <Video v-else-if="isVideo" />
           <ImagePlus v-else />
           <span class="upload-copy">
-            <strong>{{ checkingPhoto ? 'Checking photo…' : selected?.name || 'Choose a photo' }}</strong>
-            <small>{{ selected ? 'Tap to choose a different photo' : 'JPEG, PNG, or WebP · Up to 12 MB' }}</small>
+            <strong>{{ checkingPhoto ? 'Checking…' : selected?.name || 'Choose a photo or video' }}</strong>
+            <small>{{ selected ? 'Tap to choose a different one' : 'Photos up to 12 MB · Videos (MP4, MOV, WebM) up to 150 MB' }}</small>
           </span>
-          <input type="file" aria-label="Choose a photo" accept="image/jpeg,image/png,image/webp" :disabled="saving" @change="choosePhoto" />
+          <input type="file" aria-label="Choose a photo or video" :accept="[...photoTypes, ...videoTypes].join(',')" :disabled="saving" @change="choosePhoto" />
         </label>
         <label>Caption <span class="admin-subtle">(optional)</span>
           <textarea v-model="caption" maxlength="240" rows="2" placeholder="Add a little context…" :disabled="saving" />
         </label>
         <label>Album <span class="admin-subtle">(optional)</span>
-          <input v-model="album" maxlength="100" placeholder="For example, Family adventures" :disabled="saving" />
+          <select v-model="albumChoice" :disabled="saving">
+            <option value="">No album</option>
+            <option v-for="name in albumOptions" :key="name" :value="name">{{ name }}</option>
+            <option :value="NEW_ALBUM">Add a new album…</option>
+          </select>
+        </label>
+        <label v-if="albumChoice === NEW_ALBUM">New album name
+          <input v-model="newAlbum" required maxlength="100" placeholder="For example, Family adventures" :disabled="saving" />
         </label>
         <label>Location <span class="admin-subtle">(optional)</span>
           <input v-model="place" maxlength="100" placeholder="Where was this taken?" :disabled="saving" />
@@ -237,7 +484,7 @@ async function publish() {
         <label class="as-z"><input v-model="asZ" type="checkbox" :disabled="saving" /> Send as Z instead</label>
         <p v-if="error" class="admin-error" role="alert">{{ error }}</p>
         <button class="admin-primary" :disabled="saving || checkingPhoto">
-          {{ saving ? 'Sharing…' : 'Share memory' }} <ArrowRight v-if="!saving" />
+          {{ saving ? isVideo ? 'Uploading video…' : 'Sharing…' : 'Share memory' }} <ArrowRight v-if="!saving" />
         </button>
       </form>
     </template>
@@ -253,15 +500,67 @@ async function publish() {
       <section class="published" aria-labelledby="published-heading">
         <h2 id="published-heading">Shared memories</h2>
         <p v-if="libraryError" class="admin-error" role="alert">{{ libraryError }}</p>
-        <p v-else-if="!items.length" class="admin-subtle">Your shared photos will appear here.</p>
-        <ul v-else>
-          <li v-for="item in items" :key="item.id">
-            <img :src="sitePath(`/api/photos/${item.id}?granny=${item.granny_v ? 'v' : 'c'}`)" alt="" loading="lazy" />
-            <div><strong>{{ item.caption }}</strong>
-              <p>{{ item.sender }} · {{ item.granny_v && item.granny_c ? 'Everyone' : item.granny_v ? 'Granny V' : 'Granny C' }}</p>
+        <p v-else-if="!items.length" class="admin-subtle">Your shared photos and videos will appear here.</p>
+        <template v-else>
+          <div class="library-tools">
+            <input v-model="search" type="search" aria-label="Search memories" placeholder="Search captions, albums, places…" />
+            <div class="library-filters">
+              <select v-model="albumFilter" aria-label="Filter by album">
+                <option value="">All albums</option>
+                <option :value="NO_ALBUM_FILTER">No album</option>
+                <option v-for="name in albumOptions" :key="name" :value="name">{{ name }}</option>
+              </select>
+              <select v-model="kindFilter" aria-label="Filter by type">
+                <option value="">Photos &amp; videos</option>
+                <option value="photo">Photos only</option>
+                <option value="video">Videos only</option>
+              </select>
             </div>
-          </li>
-        </ul>
+            <div class="library-bar">
+              <span role="status">{{ rangeLabel }}</span>
+              <button type="button" @click="toggleManaging">{{ managing ? 'Done' : 'Select' }}</button>
+            </div>
+            <div v-if="managing" class="library-bar">
+              <button type="button" @click="togglePage">{{ pageSelected ? 'Unselect this page' : 'Select this page' }}</button>
+              <button type="button" class="danger" :disabled="!selection.length || deleting"
+                @click="deleteMemories(items.filter(item => selection.includes(item.id)))">
+                {{ deleting ? 'Deleting…' : `Delete selected (${selection.length})` }}
+              </button>
+            </div>
+          </div>
+          <p v-if="manageNote" class="admin-status" role="status">{{ manageNote }}</p>
+          <p v-if="manageError" class="admin-error" role="alert">{{ manageError }}</p>
+          <p v-if="!filtered.length" class="admin-subtle">
+            No memories match that search. <button type="button" class="text-button" @click="clearFilters">Clear search</button>
+          </p>
+          <ul v-else>
+            <li v-for="item in visible" :key="item.id" :class="{ chosen: selection.includes(item.id) }">
+              <input v-if="managing" type="checkbox" class="pick" :aria-label="`Select ${item.caption}`"
+                :checked="selection.includes(item.id)" @change="toggleSelected(item.id)" />
+              <img v-if="item.has_thumb || item.kind === 'photo'" alt="" loading="lazy"
+                :src="sitePath(item.has_thumb ? `/api/photos/${item.id}/thumb?granny=${item.granny_v ? 'v' : 'c'}` : `/api/photos/${item.id}?granny=${item.granny_v ? 'v' : 'c'}`)" />
+              <span v-else class="video-tile"><Video /></span>
+              <div><strong>{{ item.caption }}</strong>
+                <p>{{ item.kind === 'video' ? 'Video · ' : '' }}{{ item.sender }} · {{ item.granny_v && item.granny_c ? 'Everyone' : item.granny_v ? 'Granny V' : 'Granny C' }}</p>
+                <label class="album-picker">Album
+                  <select :aria-label="`Album for ${item.caption}`" @change="changeAlbum(item, $event)">
+                    <option value="" :selected="!item.album.trim()">No album</option>
+                    <option v-for="name in albumOptions" :key="name" :value="name"
+                      :selected="name.toLowerCase() === item.album.trim().toLowerCase()">{{ name }}</option>
+                    <option :value="NEW_ALBUM">Add a new album…</option>
+                  </select>
+                </label>
+                <button v-if="!managing" type="button" class="row-delete" :disabled="deleting" :aria-label="`Delete ${item.caption}`"
+                  @click="deleteMemories([item])">Delete</button>
+              </div>
+            </li>
+          </ul>
+          <nav v-if="pageCount > 1" class="pager" aria-label="More memories">
+            <button type="button" :disabled="currentPage === 1" @click="page = currentPage - 1">Previous</button>
+            <span>Page {{ currentPage }} of {{ pageCount }}</span>
+            <button type="button" :disabled="currentPage === pageCount" @click="page = currentPage + 1">Next</button>
+          </nav>
+        </template>
       </section>
       <section class="admin-previews" aria-labelledby="previews-heading">
         <h2 id="previews-heading">Tablet previews</h2>

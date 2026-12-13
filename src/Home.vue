@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
-import { ArrowRight, ChevronLeft, ChevronRight, House, Image, Mail, Map as MapIcon, MapPin, Moon, Sun, Video } from 'lucide-vue-next';
-import { departure, memories, photo, texas, thailand } from './demo';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { ArrowRight, ChevronLeft, ChevronRight, House, Image, Mail, Map as MapIcon, MapPin, Moon, Play, Sun, Video } from 'lucide-vue-next';
+import { departure, memories, photo, still, texas, thailand } from './demo';
 
 import type { Memory } from './demo';
 import { sitePath } from './paths';
+import TravelMap from './TravelMap.vue';
+import { groupTravelMemories } from './travels';
 
 const props = defineProps<{ profile?: 'v' | 'c' }>();
 const params = new URLSearchParams(location.search);
@@ -15,12 +17,10 @@ const now = ref(new Date());
 const featured = ref(fullPortraitPreview ? samplePortrait : 0);
 const opened = ref(false);
 const dialog = ref<HTMLDialogElement>();
-const notice = ref<'Mailbox' | 'Call Z' | 'Family Album' | 'Our Travels'>('Mailbox');
+const notice = ref<'Mailbox' | 'Call Z'>('Mailbox');
 const panelText = {
   Mailbox: 'A little hello for you! Love, Z',
   'Call Z': 'Calling is simulated in this preview.',
-  'Family Album': 'You’re viewing the home page preview. Browse the photos below.',
-  'Our Travels': 'The family’s location is shown on the home page.',
 };
 
 const beforeDeparture = computed(() => +now.value < departure);
@@ -56,12 +56,19 @@ const olderOffset = ref(0);
 // Keep the random order of older photos steady while stepping through the library.
 const photoOrder = new Map(memories.map(memory => [memory.image, Math.random()]));
 const uploads = ref<Memory[]>([]);
-const familyMemories = computed(() => [...uploads.value, ...memories]);
+// The home screen rotates photos only; videos live in the Family Album.
+const photoUploads = computed(() => uploads.value.filter(memory => memory.kind !== 'video'));
+const familyMemories = computed(() => [...photoUploads.value, ...memories]);
+const libraryMemories = computed(() => [...uploads.value, ...memories]);
+// Small preview for grids and strips. A video with no preview gets a plain tile.
 const hero = computed(() => familyMemories.value[featured.value] ?? memories[0]);
 const fullPortrait = computed(() => fullPortraitPreview && hero.value.orientation === 'portrait');
-const photoDate = computed(() => hero.value.created
-  ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: zone.value }).format(new Date(hero.value.created))
-  : 'Dec 12, 2026');
+function memoryDate(memory: Memory) {
+  return memory.created
+    ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: zone.value }).format(new Date(memory.created))
+    : 'Dec 12, 2026';
+}
+const photoDate = computed(() => memoryDate(hero.value));
 let feedLoading = false;
 let feedTimer: number;
 const feedRequest = new AbortController();
@@ -104,7 +111,7 @@ async function refreshFamilyPhotos() {
     feedLoading = false;
   }
 }
-const recentMemories = computed(() => uploads.value.filter(memory => recentUploads.value.has(memory.image)));
+const recentMemories = computed(() => photoUploads.value.filter(memory => recentUploads.value.has(memory.image)));
 const olderMemories = computed(() => familyMemories.value.filter(memory => !recentUploads.value.has(memory.image)));
 const albumMemories = computed(() => {
   const recent = recentMemories.value.slice(0, albumLimit);
@@ -130,6 +137,89 @@ function refreshOlderPhotos() {
   recentUploads.value = stillRecent;
   nextAlbumRefresh = refreshedAt + albumRefreshMs;
   void nextTick(() => photoStrip.value?.scrollTo({ left: 0, behavior: 'instant' }));
+}
+
+interface Album { key: string; title: string; memories: Memory[] }
+const view = ref<'home' | 'albums' | 'album' | 'travels' | 'travel-gallery'>('home');
+const openPlaceKey = ref('hua hin');
+const travelPlaces = computed(() => groupTravelMemories(libraryMemories.value));
+const currentPlaceKey = computed(() => beforeDeparture.value ? 'texas' : 'hua hin');
+const selectedPlace = computed(() => travelPlaces.value.find(place => place.key === openPlaceKey.value) ?? travelPlaces.value[0]);
+const isTravelView = computed(() => view.value === 'travels' || view.value === 'travel-gallery');
+function openTravelMap(current = false) {
+  if (current) openPlaceKey.value = currentPlaceKey.value;
+  view.value = 'travels';
+}
+const openAlbumKey = ref('');
+const viewerImage = ref('');
+const viewer = ref<HTMLDialogElement>();
+const albums = computed<Album[]>(() => {
+  const named = new Map<string, Album>();
+  for (const memory of libraryMemories.value) {
+    const title = memory.album?.trim();
+    if (!title) continue;
+    const key = title.toLowerCase();
+    const album = named.get(key) ?? { key, title, memories: [] };
+    // Photos run newest to oldest, so the title ends up spelled the way the first photo spelled it.
+    album.title = title;
+    album.memories.push(memory);
+    named.set(key, album);
+  }
+  return [{ key: '', title: 'All memories', memories: libraryMemories.value }, ...named.values()];
+});
+const currentAlbum = computed(() => albums.value.find(album => album.key === openAlbumKey.value) ?? albums.value[0]);
+const collectionMemories = computed(() => isTravelView.value ? selectedPlace.value.memories : currentAlbum.value.memories);
+const collectionTitle = computed(() => {
+  if (view.value === 'albums') return 'Family Album';
+  if (view.value === 'travels') return 'Our Travels';
+  if (view.value === 'travel-gallery') {
+    return [selectedPlace.value.title, selectedPlace.value.country].filter(Boolean).join(', ');
+  }
+  return currentAlbum.value.title;
+});
+// The viewer follows the photo itself, so new uploads arriving don't change what is on screen.
+const viewerIndex = computed(() => collectionMemories.value.findIndex(memory => memory.image === viewerImage.value));
+const viewed = computed(() => collectionMemories.value[viewerIndex.value]);
+function countLabel(items: Memory[]) {
+  const videos = items.filter(memory => memory.kind === 'video').length;
+  if (videos === 0) return `${items.length} ${items.length === 1 ? 'photo' : 'photos'}`;
+  if (videos === items.length) return `${videos} ${videos === 1 ? 'video' : 'videos'}`;
+  return `${items.length} photos & videos`;
+}
+const videoFailed = ref(false);
+const videoAttempt = ref(0);
+watch(viewerImage, () => { videoFailed.value = false; });
+function retryVideo() {
+  videoFailed.value = false;
+  videoAttempt.value++;
+}
+
+function showAlbum(key: string) {
+  openAlbumKey.value = key;
+  view.value = 'album';
+}
+async function openViewer(image: string) {
+  viewerImage.value = image;
+  await nextTick(); // let the photo render so "Back to album" receives focus
+  viewer.value?.showModal();
+}
+// The close event arrives a moment after close(). If another photo was opened in between, keep it.
+function viewerClosed() {
+  if (!viewer.value?.open) viewerImage.value = '';
+}
+function stepViewer(direction: 1 | -1) {
+  const photos = collectionMemories.value;
+  if (viewerIndex.value < 0) return;
+  viewerImage.value = photos[(viewerIndex.value + direction + photos.length) % photos.length].image;
+}
+// If the admin deletes what is on screen, close the viewer or leave the emptied album.
+watch(viewed, memory => { if (!memory && viewerImage.value) viewer.value?.close(); });
+watch(albums, list => {
+  if (view.value === 'album' && !list.some(album => album.key === openAlbumKey.value)) view.value = 'albums';
+});
+function viewerKey(event: KeyboardEvent) {
+  if (event.key === 'ArrowRight') stepViewer(1);
+  else if (event.key === 'ArrowLeft') stepViewer(-1);
 }
 
 const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -215,9 +305,9 @@ onUnmounted(() => {
     <aside class="sidebar">
       <div class="brand"><strong>bookers.</strong><small>FAMILY PORTAL</small></div>
       <nav aria-label="Family portal">
-        <a href="#" aria-current="page" @click.prevent="featured = 0"><House /> Home</a>
-        <button @click="showNotice('Family Album')"><Image /> Family Album</button>
-        <button @click="showNotice('Our Travels')"><MapIcon /> Our Travels</button>
+        <a href="#" :aria-current="view === 'home' ? 'page' : undefined" @click.prevent="view = 'home'; featured = 0"><House /> Home</a>
+        <button :aria-current="view === 'albums' || view === 'album' ? 'page' : undefined" @click="view = 'albums'"><Image /> Family Album</button>
+        <button :aria-current="isTravelView ? 'page' : undefined" @click="openTravelMap()"><MapIcon /> Our Travels</button>
       </nav>
       <div class="call-station">
         <img :src="photo('z')" alt="Sample portrait of Z" />
@@ -225,7 +315,7 @@ onUnmounted(() => {
       </div>
     </aside>
 
-    <main>
+    <main v-if="view === 'home'">
       <header class="top">
         <div>
           <h1>{{ greeting }}</h1>
@@ -264,7 +354,7 @@ onUnmounted(() => {
             <strong class="clock">{{ clock }}</strong>
             <span class="muted">{{ weekday }} {{ dayPart }}</span>
             <strong>Hua Hin, Thailand</strong>
-            <a href="#travels" @click.prevent="showNotice('Our Travels')"><MapPin /> View map</a>
+            <a href="#travels" @click.prevent="openTravelMap(true)"><MapPin /> View map</a>
           </div>
         </section>
       </div>
@@ -277,17 +367,85 @@ onUnmounted(() => {
               <button aria-label="Previous photo" @click="browsePhotos(-1)"><ChevronLeft /></button>
               <button aria-label="Next photo" @click="browsePhotos(1)"><ChevronRight /></button>
             </div>
-            <a href="#album" @click.prevent="showNotice('Family Album')">View family album <ArrowRight /></a>
+            <a href="#album" @click.prevent="view = 'albums'">View family album <ArrowRight /></a>
           </div>
         </div>
         <div ref="photoStrip" class="photos" @pointerdown="pauseAutoSlide"
           @pointerup="pauseAutoSlide" @pointercancel="pauseAutoSlide" @wheel.passive="pauseAutoSlide">
           <button v-for="memory in albumMemories" :key="memory.image" @click="selectPhoto(memory)">
-            <img :src="photo(memory.image)" :alt="memory.alt" loading="lazy" />
+            <img :src="photo(still(memory))" :alt="memory.alt" loading="lazy" />
           </button>
         </div>
       </section>
     </main>
+
+    <main v-else class="album-page">
+      <header class="top">
+        <div>
+          <h1>{{ collectionTitle }}</h1>
+          <p v-if="view === 'travels'">Explore memories by location.</p>
+          <p v-else-if="view === 'albums'">Our memories, together.</p>
+          <p v-else>{{ countLabel(collectionMemories) }}</p>
+        </div>
+        <button class="mail" @click="showNotice('Mailbox')"><Mail /> Mailbox{{ opened ? '' : ' (1)' }}</button>
+      </header>
+      <TravelMap v-if="view === 'travels'" :places="travelPlaces" :selected="selectedPlace"
+        :current="currentPlaceKey" :upcoming="beforeDeparture" @select="openPlaceKey = $event"
+        @gallery="view = 'travel-gallery'" @memory="openViewer" />
+      <div v-else class="album-body">
+        <ul v-if="view === 'albums'" class="album-cards" aria-label="Albums">
+          <li v-for="album in albums" :key="album.key">
+            <button @click="showAlbum(album.key)">
+              <span class="cover"><img v-if="still(album.memories[0])" :src="photo(still(album.memories[0]))" alt="" loading="lazy" /></span>
+              <strong>{{ album.title }}</strong>
+              <span class="count">{{ countLabel(album.memories) }}</span>
+            </button>
+          </li>
+        </ul>
+        <template v-else>
+          <div v-if="view === 'travel-gallery'" class="travel-gallery-nav">
+            <button class="back-link" @click="openTravelMap()"><ChevronLeft /> Back to map</button>
+            <a href="#albums" @click.prevent="view = 'albums'">Browse all albums</a>
+          </div>
+          <button v-else class="back-link" @click="view = 'albums'"><ChevronLeft /> All albums</button>
+          <ul class="album-grid" :aria-label="collectionTitle">
+            <li v-for="memory in collectionMemories" :key="memory.image">
+              <button :aria-label="`Open ${memory.kind === 'video' ? 'video' : 'photo'}: ${memory.caption}`" @click="openViewer(memory.image)">
+                <img v-if="still(memory)" :src="photo(still(memory))" :alt="memory.alt" loading="lazy" />
+                <span v-if="memory.kind === 'video'" class="play-badge" aria-hidden="true"><Play /></span>
+              </button>
+            </li>
+          </ul>
+        </template>
+      </div>
+    </main>
+
+    <dialog ref="viewer" class="viewer" aria-label="Photo viewer" @close="viewerClosed" @keydown="viewerKey">
+      <template v-if="viewed">
+        <header>
+          <button type="button" @click="viewer?.close()"><ChevronLeft /> {{ view === 'travels' ? 'Back to map' : view === 'travel-gallery' ? 'Back to location' : 'Back to album' }}</button>
+          <span>{{ viewerIndex + 1 }} of {{ collectionMemories.length }}</span>
+        </header>
+        <div class="viewer-stage">
+          <button type="button" aria-label="Previous photo or video" @click="stepViewer(-1)"><ChevronLeft /></button>
+          <div class="viewer-media">
+            <video v-if="viewed.kind === 'video'" :key="`${viewed.image}-${videoAttempt}`" controls playsinline preload="metadata"
+              :poster="viewed.thumb ? photo(viewed.thumb) : undefined" :src="photo(viewed.image)" :aria-label="viewed.alt"
+              @error="videoFailed = true" />
+            <img v-else :src="photo(viewed.image)" :alt="viewed.alt" />
+            <div v-if="videoFailed" class="video-failed" role="alert">
+              <p>This video couldn’t play.</p>
+              <button type="button" @click="retryVideo">Try again</button>
+            </div>
+          </div>
+          <button type="button" aria-label="Next photo or video" @click="stepViewer(1)"><ChevronRight /></button>
+        </div>
+        <footer>
+          <strong>{{ viewed.caption }}</strong>
+          <span>{{ viewed.sender }} · {{ memoryDate(viewed) }}<template v-if="viewed.location"> · {{ viewed.location }}</template></span>
+        </footer>
+      </template>
+    </dialog>
 
     <dialog ref="dialog" @click.self="dialog?.close()">
       <h2>{{ notice }}</h2>

@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { chromePath, launchBrowser, sleep, viewports, waitFor } from '../helpers/browser.mjs';
+import { createOldSchemaDatabase, listAdmin, pairTablet, signInAdmin, startApp } from '../helpers/server.mjs';
+
+const photos = name => new URL(`../../public/photos/${name}`, import.meta.url).pathname;
+const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
+const skipBrowser = !chromePath && 'Chrome not found';
+const skipVideo = skipBrowser || (!hasFfmpeg && 'ffmpeg not installed (needed to make real test videos)');
+
+describe('sharing photos and videos from the admin page', { skip: skipBrowser }, () => {
+  let app, browser, admin, cookie, clips;
+  before(async () => {
+    app = await startApp({
+      prepare: path => createOldSchemaDatabase(path, [{
+        id: '11111111-1111-1111-1111-111111111111', caption: 'Christmas Fun!', album: 'Old album',
+        created: '2026-12-01T00:00:00Z', bytes: readFileSync(photos('dinner.jpg')),
+      }]),
+    });
+    cookie = await signInAdmin(app);
+    browser = await launchBrowser();
+    admin = await browser.newPage({ viewport: viewports.phone, cookie });
+    if (hasFfmpeg) {
+      clips = mkdtempSync(join(tmpdir(), 'bookers-clips-'));
+      const make = (name, size, codec) => execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `testsrc=size=${size}:rate=24`,
+        '-t', '3', ...codec, join(clips, name)]);
+      make('landscape.webm', '640x360', ['-c:v', 'libvpx', '-b:v', '300k']);
+      make('portrait.webm', '360x640', ['-c:v', 'libvpx', '-b:v', '300k']);
+    }
+  });
+  after(async () => {
+    await browser?.close();
+    await app?.stop();
+    if (clips) rmSync(clips, { recursive: true, force: true });
+  });
+
+  const options = () => admin.ev(`[...document.querySelectorAll('.share-form select option')].map(o => o.textContent.trim())`);
+  // The album list loads in the background after the page appears, so wait for it.
+  const expectOptions = async expected => {
+    await waitFor(async () => JSON.stringify(await options()) === JSON.stringify(expected),
+      { message: `the album dropdown to list ${expected.join(', ')} (saw ${JSON.stringify(await options())})` });
+  };
+  const finishedChecking = () => waitFor(async () => !(await admin.text()).includes('Checking…'), { timeout: 20000, message: 'the file to be checked' });
+
+  async function share({ file, caption, album, newAlbum }) {
+    await admin.goto(`${app.url}/admin/share`, 'Share a memory');
+    await admin.chooseFile(file);
+    await finishedChecking();
+    await admin.fill('Caption', caption);
+    await admin.fill('Album', album ?? '');
+    if (newAlbum) await admin.fill('New album name', newAlbum);
+    await admin.click('Share memory');
+    await admin.waitForText('Memory shared with', 30000);
+  }
+  const find = async caption => (await listAdmin(app, cookie)).find(item => item.caption === caption);
+
+  it('gives photos shared before thumbnails existed a thumbnail automatically', async () => {
+    await admin.goto(`${app.url}/admin`, 'Christmas Fun!');
+    await waitFor(async () => (await listAdmin(app, cookie))[0].has_thumb === 1, { message: 'the old photo to get a thumbnail' });
+  });
+
+  it('offers existing albums plus "Add a new album…" in a dropdown', async () => {
+    await admin.goto(`${app.url}/admin/share`, 'Share a memory');
+    await expectOptions(['No album', 'Old album', 'Add a new album…']);
+  });
+
+  it('only shows the name box when adding a new album, and requires a name', async () => {
+    assert.ok(!(await admin.text()).includes('New album name'));
+    await admin.fill('Album', '__new__');
+    await admin.waitForText('New album name');
+    assert.equal(await admin.ev(`document.querySelector('input[maxlength="100"][required]') !== null`), true);
+  });
+
+  it('shares a photo into a brand-new album, with a small thumbnail made in the browser', async () => {
+    await share({ file: photos('beach.jpg'), caption: 'Sunset walk', album: '__new__', newAlbum: 'Pool days' });
+    const item = await find('Sunset walk');
+    assert.equal(item.album, 'Pool days');
+    assert.equal(item.kind, 'photo');
+    assert.equal(item.has_thumb, 1);
+  });
+
+  it('lists the new album once, most recent first', async () => {
+    await admin.goto(`${app.url}/admin/share`, 'Share a memory');
+    await expectOptions(['No album', 'Pool days', 'Old album', 'Add a new album…']);
+  });
+
+  it('shares a video into an existing album with a poster frame', { skip: skipVideo }, async () => {
+    await share({ file: join(clips, 'landscape.webm'), caption: 'Splash video', album: 'Pool days' });
+    const item = await find('Splash video');
+    assert.equal(item.kind, 'video');
+    assert.equal(item.album, 'Pool days');
+    assert.equal(item.has_thumb, 1, 'the poster frame was captured');
+  });
+
+  it('records a portrait video as portrait', { skip: skipVideo }, async () => {
+    await share({ file: join(clips, 'portrait.webm'), caption: 'Portrait clip' });
+    const tabletCookie = await pairTablet(app, cookie, 'v');
+    const feed = await (await fetch(`${app.url}/api/photos?granny=v`, { headers: { cookie: tabletCookie } })).json();
+    assert.equal(feed.find(item => item.caption === 'Portrait clip').orientation, 'portrait');
+    assert.equal(feed.find(item => item.caption === 'Splash video').orientation, 'landscape');
+  });
+
+  it('refuses files that are not photos or videos', async () => {
+    await admin.goto(`${app.url}/admin/share`, 'Share a memory');
+    await admin.chooseFile(new URL('../../package.json', import.meta.url).pathname);
+    await admin.waitForText('Choose a JPEG, PNG, or WebP photo, or an MP4, MOV, or WebM video.');
+    assert.equal(await admin.ev(`document.body.innerText.includes('package.json')`), false, 'the bad file is not kept');
+  });
+
+  it('refuses a photo over 12 MB before uploading it', async () => {
+    const big = join(mkdtempSync(join(tmpdir(), 'bookers-big-')), 'huge.jpg');
+    writeFileSync(big, Buffer.alloc(13 * 1024 * 1024, 1));
+    await admin.goto(`${app.url}/admin/share`, 'Share a memory');
+    await admin.chooseFile(big);
+    await admin.waitForText('Choose a photo under 12 MB.');
+    rmSync(join(big, '..'), { recursive: true, force: true });
+  });
+
+  it('marks videos in the library list', { skip: skipVideo }, async () => {
+    await admin.goto(`${app.url}/admin`, 'Shared memories');
+    assert.match(await admin.text(), /Video · /);
+  });
+
+  describe('on the tablet', { skip: skipVideo }, () => {
+    let tablet;
+    before(async () => {
+      tablet = await browser.newPage({ viewport: viewports.tablet, cookie: await pairTablet(app, cookie, 'v') });
+      await tablet.goto(app.url + '/', 'Life by the Bookers');
+    });
+
+    it('uses small thumbnails on the Home strip', async () => {
+      const sources = await tablet.ev(`[...document.querySelectorAll('.photos img')].map(i => i.getAttribute('src')).filter(s => s.includes('/api/'))`);
+      assert.ok(sources.length >= 2);
+      assert.ok(sources.every(src => src.includes('/thumb?granny=v')), JSON.stringify(sources));
+    });
+
+    it('counts photos and videos together in an album', async () => {
+      await tablet.click('Family Album');
+      await tablet.waitForText('Our memories, together.');
+      assert.match(await tablet.text(), /Pool days\s*2 photos & videos/);
+    });
+
+    it('uses thumbnails in the album grid and shows play badges on videos', async () => {
+      await tablet.ev(`[...document.querySelectorAll('.album-cards button')].find(b => b.innerText.startsWith('All memories')).click()`);
+      await tablet.waitForText('All albums');
+      const sources = await tablet.ev(`[...document.querySelectorAll('.album-grid img')].map(i => i.getAttribute('src')).filter(s => s.includes('/api/'))`);
+      assert.ok(sources.length >= 4 && sources.every(src => src.includes('/thumb?granny=v')));
+      assert.equal(await tablet.ev(`document.querySelectorAll('.album-grid .play-badge').length`), 2);
+    });
+
+    it('plays a video, with controls and a poster, and lets you seek', async () => {
+      await tablet.click('Open video: Splash video');
+      const info = await waitFor(() => tablet.ev(`(() => { const v = document.querySelector('.viewer video');
+        return v && v.readyState >= 1 ? { duration: v.duration, controls: v.controls, poster: !!v.poster } : null; })()`), { message: 'the video to load' });
+      assert.ok(Math.abs(info.duration - 3) < 0.5, `duration ${info.duration}`);
+      assert.ok(info.controls && info.poster);
+      await tablet.ev(`document.querySelector('.viewer video').play()`);
+      await waitFor(() => tablet.ev(`document.querySelector('.viewer video').currentTime > 0.3`), { message: 'playback to advance' });
+      await tablet.ev(`document.querySelector('.viewer video').currentTime = 2.2`);
+      await waitFor(() => tablet.ev(`document.querySelector('.viewer video').currentTime >= 2.2 && !document.querySelector('.viewer video').error`), { message: 'seeking to work' });
+    });
+
+    it('shows a retry when a video fails, and recovers', async () => {
+      await tablet.ev(`document.querySelector('.viewer video').dispatchEvent(new Event('error'))`);
+      await tablet.waitForText('This video couldn’t play.');
+      await tablet.click('Try again');
+      await tablet.waitForNoText('This video couldn’t play.');
+      await waitFor(() => tablet.ev(`document.querySelector('.viewer video')?.readyState >= 1`), { message: 'the video to reload' });
+    });
+
+    it('stops the video when you step to another memory', async () => {
+      await tablet.ev(`document.querySelector('.viewer video').play()`);
+      await tablet.click('Next photo or video');
+      await sleep(300);
+      assert.equal(await tablet.ev(`[...document.querySelectorAll('video')].some(v => !v.paused)`), false);
+    });
+  });
+});

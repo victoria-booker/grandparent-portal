@@ -146,6 +146,20 @@
   overflow-wrap: anywhere;
 }
 .published img { width: 60px; height: 54px; flex: none; border-radius: 6px; }
+.published li > div { min-width: 0; flex: 1; }
+.album-picker { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--admin-muted); font-size: .875rem; }
+.album-picker select {
+  min-height: 44px;
+  min-width: 0;
+  flex: 1;
+  border: 1px solid var(--admin-border);
+  border-radius: 8px;
+  background: #fdf9ef;
+  padding: 6px 8px;
+  color: inherit;
+  font: inherit;
+}
+.video-tile { display: grid; place-items: center; width: 60px; height: 54px; flex: none; border-radius: 6px; background: #392a1c; color: #fff8e4; }
 .published li p { margin-top: 3px; color: var(--admin-muted); font-size: .875rem; }
 .preview-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .preview-links a {
@@ -206,3 +220,34 @@
 .pair-code code { letter-spacing: .08em; font-size: 1.1rem; user-select: all; }
 .access-links { margin-top: 14px; }
 .access-links button { min-height: 44px; padding: 0; background: transparent; color: var(--link); }
+
+/* Managing shared memories */
+.library-tools { display: grid; gap: 8px; margin-bottom: 12px; }
+.library-tools input[type="search"], .library-filters select {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--admin-border);
+  border-radius: 8px;
+  background: #fdf9ef;
+  padding: 8px 10px;
+  color: inherit;
+  font: inherit;
+}
+.library-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.library-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--admin-muted); font-size: .9rem; }
+.library-bar button, .pager button, .row-delete {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--admin-border);
+  border-radius: 9px;
+  background: var(--admin-surface);
+  color: inherit;
+  font-weight: 700;
+}
+.library-bar button:disabled, .pager button:disabled, .row-delete:disabled { opacity: .5; }
+.danger, .row-delete { color: #a22432; border-color: #e0b4ba; }
+.row-delete { margin-top: 8px; }
+.text-button { min-height: 44px; padding: 0; background: transparent; color: var(--link); font: inherit; text-decoration: underline; }
+.pick { flex: none; width: 24px; height: 24px; accent-color: var(--admin-green); }
+.published li.chosen { border-color: var(--admin-gold); background: #fcf0d9; }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; color: var(--admin-muted); }

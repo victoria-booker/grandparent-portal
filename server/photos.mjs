@@ -1,8 +1,31 @@
 import { randomUUID } from 'node:crypto';
+import { createReadStream, createWriteStream, mkdirSync } from 'node:fs';
+import { rm, stat } from 'node:fs/promises';
+import { once } from 'node:events';
+import { dirname, join } from 'node:path';
 import { accessRoutes, getSession, json, openDatabase } from './access.mjs';
 
 const maxPhotoBytes = 12 * 1024 * 1024;
+const maxVideoBytes = 150 * 1024 * 1024;
+const maxThumbBytes = 512 * 1024;
 const profiles = ['v', 'c'];
+const mediaId = /^[a-f0-9-]{36}$/;
+
+class Rejected extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function videoMime(bytes) {
+  if (bytes.length >= 12 && bytes.toString('ascii', 4, 8) === 'ftyp') {
+    return bytes.toString('ascii', 8, 12) === 'qt  ' ? 'video/quicktime' : 'video/mp4';
+  }
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return 'video/webm';
+}
+
+const isJpeg = bytes => bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
 
 function photoMime(bytes) {
   if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg';
@@ -22,10 +45,160 @@ export function photoApi(path, { https = false, cookiePath = '/' } = {}) {
       caption TEXT NOT NULL, sender TEXT NOT NULL, album TEXT NOT NULL,
       location TEXT NOT NULL, orientation TEXT NOT NULL, created TEXT NOT NULL,
       granny_v INTEGER NOT NULL, granny_c INTEGER NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'photo', thumb BLOB,
       CHECK (granny_v = 1 OR granny_c = 1)
     );
     `);
+    const columns = db.prepare('PRAGMA table_info(photos)').all().map(column => column.name);
+    if (!columns.includes('kind')) db.exec("ALTER TABLE photos ADD COLUMN kind TEXT NOT NULL DEFAULT 'photo'");
+    if (!columns.includes('thumb')) db.exec('ALTER TABLE photos ADD COLUMN thumb BLOB');
     return db;
+  }
+  // Videos are too large to hold in memory, so they live as files beside the database.
+  const mediaDir = join(dirname(path), 'media');
+  const text = (source, name, limit) => String(source.get(name) ?? '').trim().slice(0, limit);
+
+  async function sendVideo(req, res, id, mime) {
+    const info = await stat(join(mediaDir, id)).catch(() => null);
+    if (!info) return json(res, 404, { error: 'Video unavailable.' });
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+    let start = 0;
+    let end = info.size - 1;
+    let status = 200;
+    if (range && (range[1] || range[2])) {
+      if (range[1]) {
+        start = Number(range[1]);
+        if (range[2]) end = Math.min(end, Number(range[2]));
+      } else {
+        start = Math.max(0, info.size - Number(range[2]));
+      }
+      if (start > end) {
+        res.writeHead(416, { 'Content-Range': `bytes */${info.size}` });
+        return res.end();
+      }
+      status = 206;
+    }
+    const headers = {
+      'Content-Type': mime, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes',
+      'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+    };
+    if (status === 206) headers['Content-Range'] = `bytes ${start}-${end}/${info.size}`;
+    res.writeHead(status, headers);
+    const stream = createReadStream(join(mediaDir, id), { start, end });
+    res.on('close', () => stream.destroy());
+    stream.on('error', () => res.destroy());
+    stream.pipe(res);
+  }
+
+  async function receiveVideo(req, res, url, session) {
+    if (req.headers['x-bookers-upload'] !== '1') return json(res, 415, { error: 'Upload a video from the admin form.' });
+    if (Number(req.headers['content-length'] ?? 0) > maxVideoBytes) {
+      req.resume();
+      return json(res, 413, { error: 'Choose a video under 150 MB.' });
+    }
+    const recipients = url.searchParams.getAll('recipient');
+    if (!recipients.length || recipients.some(recipient => !profiles.includes(recipient))) {
+      req.resume();
+      return json(res, 400, { error: 'Choose who should receive the video.' });
+    }
+    const id = randomUUID();
+    mkdirSync(mediaDir, { recursive: true, mode: 0o700 });
+    const target = join(mediaDir, id);
+    let out; // opened only once the first chunk proves this is a video, so rejected uploads never touch the disk
+    let mime;
+    let size = 0;
+    try {
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        if (!mime) {
+          mime = videoMime(chunk);
+          if (!mime) throw new Rejected(415, 'Choose an MP4, MOV, or WebM video.');
+          out = createWriteStream(target, { mode: 0o600 });
+        }
+        size += chunk.length;
+        if (size > maxVideoBytes) throw new Rejected(413, 'Choose a video under 150 MB.');
+        if (!out.write(chunk)) await once(out, 'drain');
+      }
+      if (!out) throw new Rejected(400, 'Choose a video to share.');
+      out.end();
+      await once(out, 'finish');
+    } catch (error) {
+      if (out) {
+        out.destroy();
+        // Wait for the file to finish opening and closing, or the cleanup below can run too early.
+        if (!out.closed) await once(out, 'close').catch(() => undefined);
+      }
+      await rm(target, { force: true });
+      req.resume();
+      if (error instanceof Rejected) return json(res, error.status, { error: error.message });
+      throw error;
+    }
+    const sender = url.searchParams.get('sender') === 'Z' ? 'Z' : session.subject;
+    const query = url.searchParams;
+    connection().prepare(`INSERT INTO photos (id, mime, bytes, caption, sender, album, location, orientation, created,
+        granny_v, granny_c, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'video')`).run(
+      id, mime, Buffer.alloc(0), text(query, 'caption', 240) || 'Family memory', sender, text(query, 'album', 100),
+      text(query, 'location', 100), query.get('orientation') === 'portrait' ? 'portrait' : 'landscape',
+      new Date().toISOString(), Number(recipients.includes('v')), Number(recipients.includes('c')),
+    );
+    return json(res, 201, { id });
+  }
+
+  async function deleteMemory(req, res, id) {
+    if (req.headers['x-bookers-upload'] !== '1') return json(res, 415, { error: 'Delete memories from the admin page.' });
+    const row = connection().prepare('SELECT kind FROM photos WHERE id = ?').get(id);
+    if (!row) return json(res, 404, { error: 'Memory not found.' });
+    connection().prepare('DELETE FROM photos WHERE id = ?').run(id);
+    if (row.kind === 'video') await rm(join(mediaDir, id), { force: true });
+    return json(res, 200, {});
+  }
+
+  async function changeAlbum(req, res, id) {
+    if (req.headers['x-bookers-upload'] !== '1') return json(res, 415, { error: 'Change albums from the admin page.' });
+    let text = '';
+    let tooLong = false;
+    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+      text += chunk;
+      if (text.length > 4096) {
+        tooLong = true;
+        break;
+      }
+    }
+    if (tooLong) {
+      req.resume();
+      return json(res, 413, { error: 'That album name is too long.' });
+    }
+    let input;
+    try {
+      input = JSON.parse(text);
+    } catch {
+      return json(res, 400, { error: 'Check the album name and try again.' });
+    }
+    if (typeof input?.album !== 'string') return json(res, 400, { error: 'Check the album name and try again.' });
+    const changed = connection().prepare('UPDATE photos SET album = ? WHERE id = ?').run(input.album.trim().slice(0, 100), id).changes;
+    return changed ? json(res, 200, {}) : json(res, 404, { error: 'Memory not found.' });
+  }
+
+  async function receiveThumb(req, res, id) {
+    if (req.headers['x-bookers-upload'] !== '1') return json(res, 415, { error: 'Upload a thumbnail from the admin page.' });
+    const chunks = [];
+    let size = 0;
+    let tooLarge = false;
+    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+      size += chunk.length;
+      if (size > maxThumbBytes) {
+        tooLarge = true;
+        break;
+      }
+      chunks.push(chunk);
+    }
+    if (tooLarge) {
+      req.resume(); // drain the rest only after leaving the read loop, or the connection stalls
+      return json(res, 413, { error: 'That thumbnail is too large.' });
+    }
+    const bytes = Buffer.concat(chunks);
+    if (!isJpeg(bytes)) return json(res, 415, { error: 'Thumbnails must be JPEG images.' });
+    const changed = connection().prepare('UPDATE photos SET thumb = ? WHERE id = ?').run(bytes, id).changes;
+    return changed ? json(res, 200, {}) : json(res, 404, { error: 'Memory not found.' });
   }
   async function handle(req, res, url) {
     if (url.pathname === '/api/session' || url.pathname.startsWith('/api/session/')) {
@@ -42,26 +215,61 @@ export function photoApi(path, { https = false, cookiePath = '/' } = {}) {
     const column = profile === 'v' ? 'granny_v' : 'granny_c';
     if (url.pathname === '/api/photos' && req.method === 'GET') {
       if (!profiles.includes(profile)) return json(res, 400, { error: 'Choose a tablet profile.' });
-      const rows = connection().prepare(`SELECT id, caption, sender, orientation, created FROM photos
-        WHERE ${column} = 1 ORDER BY created DESC, rowid DESC`).all();
-      return json(res, 200, rows.map(row => ({ ...row, image: `/api/photos/${row.id}?granny=${profile}`, alt: row.caption })));
+      const rows = connection().prepare(`SELECT id, caption, sender, orientation, created, album, location, kind,
+        thumb IS NOT NULL AS has_thumb FROM photos WHERE ${column} = 1 ORDER BY created DESC, rowid DESC`).all();
+      return json(res, 200, rows.map(({ has_thumb: hasThumb, ...row }) => ({
+        ...row, image: `/api/photos/${row.id}?granny=${profile}`, alt: row.caption,
+        thumb: hasThumb ? `/api/photos/${row.id}/thumb?granny=${profile}` : undefined,
+      })));
+    }
+
+    const thumbRoute = url.pathname.match(/^\/api\/photos\/([a-f0-9-]{36})\/thumb$/);
+    if (thumbRoute && req.method === 'GET') {
+      if (!profiles.includes(profile)) return json(res, 400, { error: 'Choose a tablet profile.' });
+      const row = connection().prepare(`SELECT thumb FROM photos WHERE id = ? AND ${column} = 1 AND thumb IS NOT NULL`).get(thumbRoute[1]);
+      if (!row) return json(res, 404, { error: 'Thumbnail unavailable.' });
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': row.thumb.length,
+        'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+      return res.end(row.thumb);
     }
 
     const image = url.pathname.match(/^\/api\/photos\/([a-f0-9-]{36})$/);
     if (image && req.method === 'GET') {
       if (!profiles.includes(profile)) return json(res, 400, { error: 'Choose a tablet profile.' });
-      const row = connection().prepare(`SELECT bytes, mime FROM photos WHERE id = ? AND ${column} = 1`).get(image[1]);
+      const row = connection().prepare(`SELECT bytes, mime, kind FROM photos WHERE id = ? AND ${column} = 1`).get(image[1]);
       if (!row) return json(res, 404, { error: 'Photo unavailable.' });
+      if (row.kind === 'video') return sendVideo(req, res, image[1], row.mime);
       res.writeHead(200, { 'Content-Type': row.mime, 'Content-Length': row.bytes.length,
         'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
       return res.end(row.bytes);
     }
 
-    if (url.pathname !== '/api/admin/photos') return json(res, 404, { error: 'Page unavailable.' });
+    const adminThumb = url.pathname.match(/^\/api\/admin\/photos\/([a-f0-9-]{36})\/thumb$/);
+    const adminAlbum = url.pathname.match(/^\/api\/admin\/photos\/([a-f0-9-]{36})\/album$/);
+    const adminItem = url.pathname.match(/^\/api\/admin\/photos\/([a-f0-9-]{36})$/);
+    if (url.pathname !== '/api/admin/photos' && url.pathname !== '/api/admin/videos' && !adminThumb && !adminAlbum && !adminItem) {
+      return json(res, 404, { error: 'Page unavailable.' });
+    }
     if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+    if (adminItem) {
+      if (req.method !== 'DELETE') return json(res, 405, { error: 'Method unavailable.' });
+      return deleteMemory(req, res, adminItem[1]);
+    }
+    if (adminAlbum) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method unavailable.' });
+      return changeAlbum(req, res, adminAlbum[1]);
+    }
+    if (adminThumb) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method unavailable.' });
+      return receiveThumb(req, res, adminThumb[1]);
+    }
+    if (url.pathname === '/api/admin/videos') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method unavailable.' });
+      return receiveVideo(req, res, url, session);
+    }
     if (req.method === 'GET') {
-      const rows = connection().prepare(`SELECT id, caption, sender, album, location, created, granny_v, granny_c
-        FROM photos ORDER BY created DESC, rowid DESC`).all();
+      const rows = connection().prepare(`SELECT id, caption, sender, album, location, created, granny_v, granny_c, kind,
+        thumb IS NOT NULL AS has_thumb FROM photos ORDER BY created DESC, rowid DESC`).all();
       return json(res, 200, rows);
     }
     if (req.method !== 'POST') return json(res, 405, { error: 'Method unavailable.' });
@@ -70,13 +278,18 @@ export function photoApi(path, { https = false, cookiePath = '/' } = {}) {
     }
     const chunks = [];
     let size = 0;
+    let tooLarge = false;
     for await (const chunk of req.iterator({ destroyOnReturn: false })) {
       size += chunk.length;
       if (size > maxPhotoBytes + 65536) {
-        req.resume();
-        return json(res, 413, { error: 'Choose a photo under 12 MB.' });
+        tooLarge = true;
+        break;
       }
       chunks.push(chunk);
+    }
+    if (tooLarge) {
+      req.resume(); // drain the rest only after leaving the read loop, or the connection stalls
+      return json(res, 413, { error: 'Choose a photo under 12 MB.' });
     }
     let form;
     try {
@@ -99,13 +312,16 @@ export function photoApi(path, { https = false, cookiePath = '/' } = {}) {
     if (!v && !c || recipients.some(recipient => !profiles.includes(recipient))) {
       return json(res, 400, { error: 'Choose who should receive the photo.' });
     }
-    const text = (name, limit) => String(form.get(name) ?? '').trim().slice(0, limit);
+    const thumbFile = form.get('thumb');
+    const thumb = thumbFile instanceof File && thumbFile.size > 0 && thumbFile.size <= maxThumbBytes
+      ? Buffer.from(await thumbFile.arrayBuffer()) : null;
     const sender = form.get('sender') === 'Z' ? 'Z' : session.subject;
     const id = randomUUID();
-    connection().prepare('INSERT INTO photos VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-      id, mime, bytes, text('caption', 240) || 'Family memory', sender, text('album', 100),
-      text('location', 100), form.get('orientation') === 'portrait' ? 'portrait' : 'landscape',
-      new Date().toISOString(), Number(v), Number(c),
+    connection().prepare(`INSERT INTO photos (id, mime, bytes, caption, sender, album, location, orientation, created,
+        granny_v, granny_c, thumb) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, mime, bytes, text(form, 'caption', 240) || 'Family memory', sender, text(form, 'album', 100),
+      text(form, 'location', 100), form.get('orientation') === 'portrait' ? 'portrait' : 'landscape',
+      new Date().toISOString(), Number(v), Number(c), thumb && isJpeg(thumb) ? thumb : null,
     );
     return json(res, 201, { id });
   }
