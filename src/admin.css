@@ -1,12 +1,16 @@
 .bookers-admin {
-  --link: #743c56;
+  --admin-red: #c32f1d;
+  --admin-bright-red: #cf331d;
+  --admin-clay: #a94e21;
+  --admin-gold: #e9991c;
+  --link: var(--admin-clay);
   --admin-surface: #fff;
-  --admin-border: #e6d9d5;
-  --admin-muted: #665961;
+  --admin-border: #d5c194;
+  --admin-muted: #695541;
   min-height: 100dvh;
   padding: 20px max(16px, calc((100vw - 620px) / 2)) 36px;
-  background: #f8f3ed;
-  color: #322331;
+  background: #f9f2e4;
+  color: #39261c;
   font-size: 1rem;
 }
 .admin-header {
@@ -17,8 +21,9 @@
   margin-bottom: 24px;
   padding: 10px 16px;
   border-radius: 14px;
-  background: #392536;
-  color: #f0dce6;
+  border-bottom: 3px solid var(--admin-gold);
+  background: linear-gradient(110deg, var(--admin-clay), var(--admin-red));
+  color: #fff3de;
 }
 .admin-header a {
   display: inline-flex;
@@ -41,22 +46,23 @@
   padding: 14px;
   border-radius: 14px;
   color: white;
-  background: #753d58;
-  box-shadow: 0 3px 8px #3925361a;
+  background: var(--admin-red);
+  box-shadow: 0 3px 8px #59281820;
 }
-.share-card:hover { text-decoration: none; background: #65334c; }
+.share-card:hover { text-decoration: none; background: var(--admin-bright-red); }
 .share-icon {
   display: grid;
   place-items: center;
   width: 44px;
   height: 44px;
   border-radius: 10px;
-  background: #ffffff20;
+  background: var(--admin-gold);
+  color: #4b2514;
   font-size: 1.2rem;
 }
 .share-copy, .upload-copy { display: grid; min-width: 0; gap: 4px; }
 .share-copy strong { font-size: 1.12rem; }
-.share-copy small { font-size: .84rem; color: #faeaf1; line-height: 1.3; }
+.share-copy small { font-size: .84rem; color: #fff4e7; line-height: 1.3; }
 .share-arrow { width: 18px; height: 18px; }
 
 .share-form {
@@ -72,14 +78,14 @@
 .recipient, .share-form input:not([type="checkbox"], [type="file"]), .share-form textarea, .share-form select {
   border: 1px solid var(--admin-border);
   border-radius: 8px;
-  background: #fcf9f7;
+  background: #fdfaf3;
   padding: 8px 10px;
   color: inherit;
   font: inherit;
 }
 .recipient { display: flex; justify-content: space-between; align-items: center; min-height: 44px; cursor: pointer; }
-.recipient:has(:checked) { background: #f6edf2; border-color: #cba8b8; }
-.share-form input[type="checkbox"] { width: 18px; height: 18px; accent-color: #753d58; }
+.recipient:has(:checked) { background: #f9edda; border-color: #d5c194; }
+.share-form input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--admin-red); }
 .upload-field {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -88,13 +94,13 @@
   gap: 12px;
   min-height: 84px;
   padding: 12px;
-  border: 1px dashed #b495a6;
+  border: 1px dashed #a94e21;
   border-radius: 10px;
-  background: #faf2f6;
+  background: #fcf3e2;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.upload-field:focus-within { outline: 3px solid #f5a93b; outline-offset: 2px; }
+.upload-field:focus-within { outline: 3px solid var(--admin-gold); outline-offset: 2px; }
 .upload-field svg { margin: 0 8px; color: var(--link); font-size: 1.3rem; }
 .upload-field img { width: 54px; height: 54px; border-radius: 7px; }
 .upload-field input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
@@ -114,10 +120,11 @@
   gap: 8px;
   min-height: 48px;
   border-radius: 8px;
-  background: #753d58;
+  background: var(--admin-red);
   color: white;
   font-weight: 700;
 }
+.admin-primary:hover:not(:disabled) { background: var(--admin-bright-red); }
 .admin-primary:disabled { opacity: .65; }
 .admin-subtle { color: var(--admin-muted); }
 .admin-error { color: #a22432; }
@@ -146,12 +153,12 @@
   min-height: 48px;
   padding: 8px;
   border-radius: 9px;
-  background: #efe5e0;
-  color: #613e39;
+  background: #f2e5ca;
+  color: #55361d;
   font-size: .875rem;
   font-weight: 700;
 }
-.preview-links a:last-child { background: #eee3ee; color: #583b5a; }
+.preview-links a:last-child { background: #f9e8db; color: #74351f; }
 
 .admin-sign-out {
   min-height: 44px;
@@ -165,11 +172,11 @@
 .preview-links button {
   min-height: 44px;
   border-radius: 9px;
-  background: #efe5e0;
-  color: #613e39;
+  background: #f2e5ca;
+  color: #55361d;
   font-weight: 700;
 }
-.preview-links button:last-child { background: #eee3ee; color: #583b5a; }
+.preview-links button:last-child { background: #f9e8db; color: #74351f; }
 .pair-code {
   display: grid;
   gap: 6px;
