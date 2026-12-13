@@ -10,9 +10,9 @@ function photoMime(bytes) {
   if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
 }
 
-export function photoApi(path, { https = false } = {}) {
+export function photoApi(path, { https = false, cookiePath = '/' } = {}) {
   let db;
-  const access = accessRoutes(https);
+  const access = accessRoutes({ https, cookiePath });
   function connection() {
     if (db) return db;
     db = openDatabase(path);

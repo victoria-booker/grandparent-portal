@@ -61,17 +61,17 @@ export function getSession(db, req) {
   return db.prepare('SELECT role, subject FROM sessions WHERE hash = ? AND expires > ?').get(sessionHash(req), Date.now());
 }
 
-function writeCookie(req, res, value, age, https) {
+function writeCookie(req, res, value, age, { https, cookiePath }) {
   const secure = https || req.socket.encrypted ? '; Secure' : '';
-  res.setHeader('Set-Cookie', `${cookie}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure}`);
+  res.setHeader('Set-Cookie', `${cookie}=${value}; Path=${cookiePath}; HttpOnly; SameSite=Lax; Max-Age=${age}${secure}`);
 }
 
-function startSession(db, req, res, role, subject, https) {
+function startSession(db, req, res, role, subject, options) {
   const token = randomBytes(32).toString('hex');
   const lifetime = (role === 'tablet' ? 365 : 30) * day;
   db.prepare('DELETE FROM sessions WHERE hash = ? OR expires <= ?').run(sessionHash(req), Date.now());
   db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run(digest(token), role, subject, Date.now() + lifetime);
-  writeCookie(req, res, token, lifetime / 1000, https);
+  writeCookie(req, res, token, lifetime / 1000, options);
   return { role, subject };
 }
 
@@ -97,7 +97,7 @@ async function body(req) {
   }
 }
 
-export function accessRoutes(https) {
+export function accessRoutes(options) {
   const attempts = new Map();
   return async (db, req, res, pathname) => {
     if (pathname === '/api/session' && req.method === 'GET') {
@@ -112,7 +112,7 @@ export function accessRoutes(https) {
     if (!input) return json(res, 400, { error: 'Check the information and try again.' });
     if (pathname === '/api/session/sign-out') {
       db.prepare('DELETE FROM sessions WHERE hash = ?').run(sessionHash(req));
-      writeCookie(req, res, '', 0, https);
+      writeCookie(req, res, '', 0, options);
       return json(res, 200, {});
     }
 
@@ -168,6 +168,6 @@ export function accessRoutes(https) {
       }
     }
     attempts.delete(key);
-    return json(res, 200, startSession(db, req, res, role, subject, https));
+    return json(res, 200, startSession(db, req, res, role, subject, options));
   };
 }

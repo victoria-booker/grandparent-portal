@@ -7,11 +7,13 @@ import { photoApi } from './photos.mjs';
 const root = new URL('../dist/', import.meta.url);
 const host = process.env.BOOKERS_HOST || '127.0.0.1';
 const port = Number(process.env.PORT || '4173');
+const base = process.env.BOOKERS_BASE_PATH || '';
+if (base && !/^\/[a-z0-9-]+$/.test(base)) throw new Error('Set BOOKERS_BASE_PATH to a single URL path segment.');
 const https = process.env.BOOKERS_HTTPS !== '0';
 if (!https && !['localhost', '127.0.0.1', '::1'].includes(host)) {
   throw new Error('Insecure HTTP is available only on the local machine.');
 }
-const api = photoApi(process.env.BOOKERS_PHOTO_DB || '.bookers/photos.sqlite', { https });
+const api = photoApi(process.env.BOOKERS_PHOTO_DB || '.bookers/photos.sqlite', { https, cookiePath: base ? base + '/' : '/' });
 const contentTypes = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -51,6 +53,14 @@ async function serve(req, res) {
 const server = createServer((req, res) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'same-origin');
+  if (base) {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (url.pathname === base) {
+      return res.writeHead(308, { Location: base + '/' + url.search }).end();
+    }
+    if (!url.pathname.startsWith(base + '/')) return notFound(res);
+    req.url = url.pathname.slice(base.length) + url.search;
+  }
   api(req, res, () => void serve(req, res).catch(error => {
     console.error('Bookers page request failed:', error);
     if (!res.headersSent) res.writeHead(500).end();

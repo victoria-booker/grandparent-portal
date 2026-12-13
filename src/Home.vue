@@ -4,6 +4,7 @@ import { ArrowRight, ChevronLeft, ChevronRight, House, Image, Mail, Map as MapIc
 import { departure, memories, photo, texas, thailand } from './demo';
 
 import type { Memory } from './demo';
+import { sitePath } from './paths';
 
 const props = defineProps<{ profile?: 'v' | 'c' }>();
 const params = new URLSearchParams(location.search);
@@ -70,7 +71,7 @@ async function refreshFamilyPhotos() {
   refreshOlderPhotos();
   feedLoading = true;
   try {
-    const response = await fetch(`/api/photos?granny=${grannyC ? 'c' : 'v'}`, { signal: feedRequest.signal });
+    const response = await fetch(sitePath(`/api/photos?granny=${grannyC ? 'c' : 'v'}`), { signal: feedRequest.signal });
     if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return;
     const next: Memory[] = await response.json();
     const listChanged = next[0]?.image !== uploads.value[0]?.image;

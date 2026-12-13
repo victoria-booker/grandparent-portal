@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { ArrowLeft, ArrowRight, ImagePlus, Images, Tablet } from 'lucide-vue-next';
 import { accessRequest } from './access';
+import { pagePath, sitePath } from './paths';
 import './admin.css';
 
 const props = defineProps<{ account: string }>();
@@ -15,7 +16,7 @@ interface Entry {
   granny_v: number;
   granny_c: number;
 }
-const share = ref(location.pathname === '/admin/share');
+const share = ref(pagePath === '/admin/share');
 const items = ref<Entry[]>([]);
 const recipients = ref(['c', 'v']);
 const everyone = computed(() => recipients.value.length === 2);
@@ -61,7 +62,7 @@ async function makePairCode(profile: 'v' | 'c') {
 async function signOut() {
   try {
     await accessRequest('sign-out', {});
-    location.assign('/admin');
+    location.assign(sitePath('/admin'));
   } catch (failure) {
     pairError.value = failure instanceof Error ? failure.message : 'Could not sign out.';
   }
@@ -69,7 +70,7 @@ async function signOut() {
 
 async function loadLibrary() {
   try {
-    const response = await fetch('/api/admin/photos');
+    const response = await fetch(sitePath('/api/admin/photos'));
     if (!response.ok) throw new Error();
     items.value = await response.json();
     libraryError.value = '';
@@ -131,7 +132,7 @@ async function publish() {
   recipients.value.forEach(recipient => form.append('recipient', recipient));
   const audience = everyone.value ? 'Granny C and Granny V' : recipients.value[0] === 'c' ? 'Granny C' : 'Granny V';
   try {
-    const response = await fetch('/api/admin/photos', {
+    const response = await fetch(sitePath('/api/admin/photos'), {
       method: 'POST', headers: { 'X-Bookers-Upload': '1' }, body: form,
     });
     if (!response.ok) {
@@ -145,7 +146,7 @@ async function publish() {
     place.value = '';
     asZ.value = false;
     share.value = false;
-    history.replaceState(null, '', '/admin');
+    history.replaceState(null, '', sitePath('/admin'));
     await loadLibrary();
   } catch (failure) {
     error.value = failure instanceof Error ? failure.message : 'Could not save the photo.';
@@ -158,11 +159,11 @@ async function publish() {
 <template>
   <main class="bookers-admin">
     <header class="admin-header">
-      <a href="/admin">bookers.</a>
+      <a :href="sitePath('/admin')">bookers.</a>
       <button class="admin-sign-out" type="button" @click="signOut">Sign out</button>
     </header>
     <template v-if="share">
-      <a class="admin-back" href="/admin"><ArrowLeft /> Back to admin</a>
+      <a class="admin-back" :href="sitePath('/admin')"><ArrowLeft /> Back to admin</a>
       <h1>Share a memory</h1>
       <form class="share-form" @submit.prevent="publish">
         <fieldset :disabled="saving">
@@ -202,7 +203,7 @@ async function publish() {
       <h1>Family administration</h1>
       <p class="admin-account">Signed in as {{ account }}</p>
       <p v-if="status" class="admin-status" role="status">{{ status }}</p>
-      <a class="share-card" href="/admin/share">
+      <a class="share-card" :href="sitePath('/admin/share')">
         <span class="share-icon"><Images /></span>
         <span class="share-copy"><strong>Share a memory</strong><small>Send a photo to Granny V or Granny C.</small></span>
         <ArrowRight class="share-arrow" />
@@ -213,7 +214,7 @@ async function publish() {
         <p v-else-if="!items.length" class="admin-subtle">Your shared photos will appear here.</p>
         <ul v-else>
           <li v-for="item in items" :key="item.id">
-            <img :src="`/api/photos/${item.id}?granny=${item.granny_v ? 'v' : 'c'}`" alt="" loading="lazy" />
+            <img :src="sitePath(`/api/photos/${item.id}?granny=${item.granny_v ? 'v' : 'c'}`)" alt="" loading="lazy" />
             <div><strong>{{ item.caption }}</strong>
               <p>{{ item.sender }} · {{ item.granny_v && item.granny_c ? 'Everyone' : item.granny_v ? 'Granny V' : 'Granny C' }}</p>
             </div>
@@ -223,8 +224,8 @@ async function publish() {
       <section class="admin-previews" aria-labelledby="previews-heading">
         <h2 id="previews-heading">Tablet previews</h2>
         <div class="preview-links">
-          <a href="/" target="_blank" rel="noopener" aria-label="Preview Granny V"><Tablet /><span>Granny V</span><ArrowRight /></a>
-          <a href="/?granny=c" target="_blank" rel="noopener" aria-label="Preview Granny C"><Tablet /><span>Granny C</span><ArrowRight /></a>
+          <a :href="sitePath('/')" target="_blank" rel="noopener" aria-label="Preview Granny V"><Tablet /><span>Granny V</span><ArrowRight /></a>
+          <a :href="sitePath('/?granny=c')" target="_blank" rel="noopener" aria-label="Preview Granny C"><Tablet /><span>Granny C</span><ArrowRight /></a>
         </div>
       </section>
       <section class="admin-previews" aria-labelledby="pairing-heading">

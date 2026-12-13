@@ -6,6 +6,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', 'BOOKERS_');
   const photos = photoApi(env.BOOKERS_PHOTO_DB || '.bookers/photos.sqlite', { https: env.BOOKERS_HTTPS === '1' });
   return {
+    base: env.BOOKERS_BASE_PATH ? env.BOOKERS_BASE_PATH + '/' : '/',
     preview: { cors: false },
     server: { cors: false, fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.bookers/**'] } },
     plugins: [

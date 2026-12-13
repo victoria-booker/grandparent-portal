@@ -2,10 +2,11 @@
 import { defineAsyncComponent, onMounted, ref } from 'vue';
 import { accessRequest } from './access';
 import type { Session } from './access';
+import { pagePath, sitePath } from './paths';
 import './admin.css';
 
-const adminPage = location.pathname === '/admin' || location.pathname.startsWith('/admin/');
-const wantsPairing = location.pathname === '/pair';
+const adminPage = pagePath === '/admin' || pagePath.startsWith('/admin/');
+const wantsPairing = pagePath === '/pair';
 const Admin = defineAsyncComponent(() => import('./Admin.vue'));
 const Home = defineAsyncComponent(() => import('./Home.vue'));
 const session = ref<Session | null>(null);
@@ -21,7 +22,7 @@ const busy = ref(false);
 async function loadSession() {
   loadFailed.value = false;
   try {
-    const response = await fetch('/api/session');
+    const response = await fetch(sitePath('/api/session'));
     if (!response.ok) throw new Error();
     session.value = await response.json();
   } catch {
@@ -41,7 +42,7 @@ async function submit() {
     session.value = await accessRequest<Session>(action, { name: name.value, password: password.value, code: code.value });
     password.value = '';
     code.value = '';
-    if (!adminPage) history.replaceState(null, '', '/');
+    if (!adminPage) history.replaceState(null, '', sitePath('/'));
   } catch (failure) {
     error.value = failure instanceof Error ? failure.message : 'Try again in a moment.';
   } finally {
@@ -55,7 +56,7 @@ async function submit() {
   <Home v-else-if="loaded && !loadFailed && !adminPage && !wantsPairing && session" :profile="session.role === 'tablet' ? session.subject : undefined" />
   <Home v-else-if="loaded && !loadFailed && wantsPairing && session?.role === 'tablet'" :profile="session.subject" />
   <main v-else class="bookers-admin">
-    <header class="admin-header"><a href="/">bookers.</a></header>
+    <header class="admin-header"><a :href="sitePath('/')">bookers.</a></header>
     <p v-if="!loaded" role="status">Opening Bookers…</p>
     <template v-else-if="loadFailed">
       <p role="alert">Bookers couldn’t connect. Try again in a moment.</p>
@@ -81,7 +82,7 @@ async function submit() {
         <button v-if="adminPage" type="button" @click="activating = !activating; error = ''">
           {{ activating ? 'Back to sign-in' : 'I have a setup code' }}
         </button>
-        <a v-else href="/admin">Admin sign-in</a>
+        <a v-else :href="sitePath('/admin')">Admin sign-in</a>
       </div>
     </template>
   </main>
