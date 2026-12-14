@@ -6,6 +6,9 @@ import { openDatabase } from './db/schema.mjs';
 import { createSessionRepository } from './db/session-repo.mjs';
 import { createPhotoRepository } from './db/photo-repo.mjs';
 import { createSettingsRepository } from './db/settings-repo.mjs';
+import { createMailboxPushRepository } from './db/mailbox-push-repo.mjs';
+import { createMailboxPushController } from './controllers/mailbox-push-controller.mjs';
+import { createMailboxPush } from './services/mailbox-push.mjs';
 import { createMailboxRepository } from './db/mailbox-repo.mjs';
 import { createTravelRepository } from './db/travel-repo.mjs';
 import { createSessionController } from './controllers/session-controller.mjs';
@@ -37,6 +40,7 @@ const sessionRepo = createSessionRepository(db);
 const photoRepo = createPhotoRepository(db, mediaDir);
 const settingsRepo = createSettingsRepository(db);
 const mailboxRepo = createMailboxRepository(db);
+const mailboxPushRepo = createMailboxPushRepository(db);
 const travelRepo = createTravelRepository(db);
 
 // --- Controllers ---
@@ -44,7 +48,9 @@ const cookiePath = base ? base + '/' : '/';
 const sessionCtrl = createSessionController(sessionRepo, { https, cookiePath });
 const photoCtrl = createPhotoController(photoRepo, travelRepo, json);
 const settingsCtrl = createSettingsController(settingsRepo, json);
-const mailboxCtrl = createMailboxController(mailboxRepo, json);
+const mailboxPush = createMailboxPush(mailboxPushRepo);
+const mailboxPushCtrl = createMailboxPushController(mailboxPushRepo, mailboxPush, json);
+const mailboxCtrl = createMailboxController(mailboxRepo, json, mailboxPush.notify);
 const travelCtrl = createTravelController(travelRepo, json, {
   geocoderUrl: process.env.BOOKERS_GEOCODER_URL,
   tileUrl: process.env.BOOKERS_MAP_TILES,
@@ -71,7 +77,7 @@ function notFound(res) {
 async function serve(req, res) {
   if (!['GET', 'HEAD'].includes(req.method)) return notFound(res);
   const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
-  const asset = /^(?:\/assets\/[\w.-]+|\/photos\/[\w.-]+)$/.test(pathname);
+  const asset = pathname === '/mailbox-worker.js' || /^(?:\/assets\/[\w.-]+|\/photos\/[\w.-]+)$/.test(pathname);
   const page = ['/', '/admin', '/admin/share', '/admin/note', '/pair'].includes(pathname);
   if (!asset && !page) return notFound(res);
   const filename = asset ? pathname.slice(1) : 'index.html';
@@ -114,6 +120,10 @@ async function handleApi(req, res) {
     }
     if (url.pathname === '/api/travel' || url.pathname.startsWith('/api/admin/travel/')) {
       await travelCtrl(req, res, url, session);
+      return true;
+    }
+    if (url.pathname === '/api/mailbox/push') {
+      await mailboxPushCtrl(req, res, session);
       return true;
     }
     if (url.pathname === '/api/mailbox' || url.pathname.startsWith('/api/mailbox/') || url.pathname === '/api/admin/mailbox') {

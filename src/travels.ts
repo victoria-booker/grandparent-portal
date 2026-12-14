@@ -25,8 +25,17 @@ export interface TravelPlace {
   memories: Memory[];
 }
 
+const huaHin: Omit<TravelPlace, 'memories'> = {
+  key: 'hua hin', title: 'Hua Hin', label: 'Hua Hin, Thailand', cover: 'villa',
+  point: { lat: 12.57, lng: 99.96, zoom: 11 },
+};
+const dallas: Omit<TravelPlace, 'memories'> = {
+  key: 'dallas', title: 'Dallas', label: 'Dallas, Texas',
+  point: { lat: 32.78, lng: -96.8, zoom: 11 },
+};
 const defaults: Omit<TravelPlace, 'memories'>[] = [
-  { key: 'hua hin', title: 'Hua Hin', label: 'Hua Hin, Thailand', cover: 'villa', point: { lat: 12.57, lng: 99.96, zoom: 11 } },
+  huaHin,
+  dallas,
   { key: 'bangkok', title: 'Bangkok', label: 'Bangkok, Thailand', cover: 'market', point: { lat: 13.75, lng: 100.5, zoom: 11 } },
   { key: 'texas', title: 'Texas', label: 'Texas, United States', point: { lat: 31.47, lng: -99.33, zoom: 6 } },
 ];
@@ -49,7 +58,8 @@ export function groupTravelMemories(memories: Memory[], current?: SavedPlace | n
     const label = memory.location?.trim();
     if (!label) continue;
     const text = normalized(label);
-    const known = defaults.find(place => text === place.key || text === normalized(place.label ?? ''));
+    const known = defaults.find(place => text === place.key || text === normalized(place.label ?? '') ||
+      (place.key === 'dallas' && /^dallas, (texas|tx)(,|$)/.test(text)));
     const place = memory.place ?? confirmed.get(normalized(known?.label ?? label));
     const key = place?.id ?? known?.key ?? text;
     const destination = destinations.get(key) ??
@@ -61,6 +71,8 @@ export function groupTravelMemories(memories: Memory[], current?: SavedPlace | n
 }
 
 export function currentTravelPlace(current: SavedPlace | null, beforeDeparture: boolean): TravelPlace {
-  if (current) return fromSaved(current);
-  return { ...defaults[beforeDeparture ? 2 : 0], memories: [] };
+  const legacyTexasRegion = beforeDeparture && current && normalized(current.name) === 'texas' &&
+    /^texas(?:, (?:united states|usa))?$/.test(normalized(current.label));
+  if (current && !legacyTexasRegion) return fromSaved(current);
+  return { ...(beforeDeparture ? dallas : huaHin), memories: [] };
 }

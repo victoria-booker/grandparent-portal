@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Download, Sparkles } from 'lucide-vue-next';
 import { computed } from 'vue';
+import SavePhotoButton from './SavePhotoButton.vue';
 import SendToPhoneButton from './SendToPhoneButton.vue';
 import { mailboxAttachmentPath } from './mailboxApi';
 import type { MailboxNote } from './mailboxApi';
@@ -51,9 +52,10 @@ const attachmentUrl = (id: number) => sitePath(mailboxAttachmentPath(id, props.p
             <div class="mail-attachment-actions">
               <SendToPhoneButton v-if="attachment.mime.startsWith('image/')"
                 :image="mailboxAttachmentPath(attachment.id, profile)" :profile="profile" :ready="phoneDeliveryReady" />
-              <a class="mail-download" :href="attachmentUrl(attachment.id) + '&download=1'" :download="attachment.name">
+              <SavePhotoButton v-if="attachment.mime.startsWith('image/')" :url="attachmentUrl(attachment.id)" :name="attachment.name" />
+              <a v-else class="mail-download" :href="attachmentUrl(attachment.id) + '&download=1'" :download="attachment.name">
                 <Download aria-hidden="true" />
-                {{ attachment.mime.startsWith('image/') ? 'Download photo' : 'Download video' }}
+                Download video
               </a>
             </div>
           </div>

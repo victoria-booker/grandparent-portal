@@ -22,11 +22,11 @@ async function receiveAttachments(req, directory) {
   let total = 0;
   const parser = Busboy({
     headers: req.headers,
-    limits: { fields: 3, fieldSize: 4096, files: maxFiles, parts: maxFiles + 4, fileSize: maxVideo + 1 },
+    limits: { fields: 4, fieldSize: 4096, files: maxFiles, parts: maxFiles + 5, fileSize: maxVideo + 1 },
   });
   parser.on('field', (name, value, info) => {
     if (info.valueTruncated) error ||= 'That message is too long.';
-    if (name === 'message' || name === 'audience' || name === 'subject') fields[name] = value;
+    if (name === 'message' || name === 'audience' || name === 'subject' || name === 'sender') fields[name] = value;
   });
   parser.on('filesLimit', () => { error ||= 'Attach up to six photos or videos.'; });
   parser.on('partsLimit', () => { error ||= 'There are too many attachments.'; });
@@ -77,14 +77,15 @@ async function receiveAttachments(req, directory) {
   return { ...fields, files, error };
 }
 
-export function createMailboxController(mailboxRepo, json) {
+export function createMailboxController(mailboxRepo, json, notify = async () => {}) {
   return async (req, res, url, session, mediaFolder) => {
     const memberId = session.role === 'tablet' ? Number(session.subject) : null;
     const attachment = /^\/api\/mailbox\/attachments\/(\d+)$/.exec(url.pathname);
 
     if ((url.pathname === '/api/mailbox' && req.method === 'GET') ||
         (attachment && ['GET', 'HEAD'].includes(req.method))) {
-      const id = memberId ?? Number(url.searchParams.get('memberId'));
+      const id = memberId ?? Number(url.searchParams.get('memberId') ?? mailboxRepo.listMembers().find(member =>
+        member.name.toLowerCase() === 'granny ' + url.searchParams.get('granny'))?.id);
       if (!id) return json(res, 400, { error: 'Choose a family member.' });
       if (memberId && id !== memberId) return json(res, 403, { error: 'This account cannot open that mailbox.' });
 
@@ -170,10 +171,12 @@ export function createMailboxController(mailboxRepo, json) {
         const files = multipart ? input.files : [];
         const members = mailboxRepo.listMembers();
         let recipientIds;
-        if (audience === 'all') {
+        if (audience === 'all' || audience === 'both') {
           recipientIds = members.map(m => m.id);
         } else {
-          const id = Number(audience);
+          const id = Number(['v', 'c'].includes(audience)
+            ? members.find(member => member.name.toLowerCase() === 'granny ' + audience)?.id
+            : audience);
           if (!id || !members.some(m => m.id === id)) {
             return json(res, 400, { error: 'Choose a recipient and add a message or attachment.' });
           }
@@ -185,8 +188,9 @@ export function createMailboxController(mailboxRepo, json) {
         if (message.length > 500) {
           return json(res, 400, { error: 'Keep the message under 500 characters.' });
         }
-        mailboxRepo.insertNote({ sender: session.subject, subject, message, recipientIds, files });
+        mailboxRepo.insertNote({ sender: input.sender === 'Z' ? 'Z' : session.subject, subject, message, recipientIds, files });
         saved = files.length > 0;
+        void notify(recipientIds.map(String)).catch(() => {});
         return json(res, 201, {});
       } finally {
         if (directory && !saved) {

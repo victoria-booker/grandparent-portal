@@ -145,7 +145,8 @@ onUnmounted(() => { resizeObserver?.disconnect(); map?.remove(); });
     <section class="travel-place" aria-labelledby="travel-place-title">
       <div v-if="places.length" class="travel-picker">
         <label for="travel-place-picker">Location</label>
-        <select id="travel-place-picker" :value="selected?.key" @change="chooseLocationFromDropdown(($event.target as HTMLSelectElement).value)">
+        <select id="travel-place-picker" :value="places.some(place => place.key === selected?.key) ? selected?.key : ''" @change="chooseLocationFromDropdown(($event.target as HTMLSelectElement).value)">
+          <option v-if="selected && !places.some(place => place.key === selected?.key)" value="" disabled>Choose a location</option>
           <option v-for="place in places" :key="place.key" :value="place.key">{{ place.label ?? place.title }}</option>
         </select>
       </div>

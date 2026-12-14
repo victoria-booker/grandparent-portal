@@ -55,11 +55,11 @@ async function receiveAttachments(req, directory) {
   let total = 0;
   const parser = Busboy({
     headers: req.headers,
-    limits: { fields: 3, fieldSize: 4096, files: maxFiles, parts: maxFiles + 4, fileSize: maxVideo + 1 },
+    limits: { fields: 4, fieldSize: 4096, files: maxFiles, parts: maxFiles + 5, fileSize: maxVideo + 1 },
   });
   parser.on('field', (name, value, info) => {
     if (info.valueTruncated) error ||= 'That message is too long.';
-    if (name === 'message' || name === 'audience' || name === 'subject') fields[name] = value;
+    if (name === 'message' || name === 'audience' || name === 'subject' || name === 'sender') fields[name] = value;
   });
   parser.on('filesLimit', () => { error ||= 'Attach up to six photos or videos.'; });
   parser.on('partsLimit', () => { error ||= 'There are too many attachments.'; });
@@ -109,7 +109,7 @@ async function receiveAttachments(req, directory) {
   return { ...fields, files, error };
 }
 
-async function receiveMessage(db, req, res, sender, mediaFolder) {
+async function receiveMessage(db, req, res, sender, mediaFolder, notify) {
   const multipart = req.headers['content-type']?.startsWith('multipart/form-data;');
   let directory;
   let saved = false;
@@ -145,7 +145,7 @@ async function receiveMessage(db, req, res, sender, mediaFolder) {
     db.exec('BEGIN IMMEDIATE');
     try {
       const note = db.prepare('INSERT INTO mailbox_notes (sender, subject, message, created, granny_v, granny_c) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(sender, subject, text, new Date().toISOString(), Number(audience !== 'c'), Number(audience !== 'v'));
+        .run(input.sender === 'Z' ? 'Z' : sender, subject, text, new Date().toISOString(), Number(audience !== 'c'), Number(audience !== 'v'));
       const attach = db.prepare(`
         INSERT INTO mailbox_attachments (note_id, name, mime, bytes, file_path) VALUES (?, ?, ?, X'', ?)
       `);
@@ -156,6 +156,7 @@ async function receiveMessage(db, req, res, sender, mediaFolder) {
       throw error;
     }
     saved = files.length > 0;
+    void notify(audience === 'both' ? profiles : [audience]).catch(() => {});
     return json(res, 201, {});
   } finally {
     if (directory && !saved) await rm(directory, { recursive: true, force: true });
@@ -211,7 +212,7 @@ async function sendAttachment(db, req, res, id, recipient, mediaFolder, download
   return res.end(bytes);
 }
 
-export async function mailboxRoute(db, req, res, url, session, mediaFolder) {
+export async function mailboxRoute(db, req, res, url, session, mediaFolder, notify = async () => {}) {
   const attachment = /^\/api\/mailbox\/attachments\/(\d+)$/.exec(url.pathname);
   if ((url.pathname === '/api/mailbox' && req.method === 'GET') ||
       (attachment && ['GET', 'HEAD'].includes(req.method))) {
@@ -242,7 +243,7 @@ export async function mailboxRoute(db, req, res, url, session, mediaFolder) {
     return json(res, 405, { error: 'This mailbox action is unavailable.' });
   }
   if (url.pathname === '/api/admin/mailbox' && session.role === 'admin') {
-    return receiveMessage(db, req, res, session.subject, mediaFolder);
+    return receiveMessage(db, req, res, session.subject, mediaFolder, notify);
   }
   if (url.pathname === '/api/mailbox/read' && session.role === 'tablet') {
     const input = await readObject(req);

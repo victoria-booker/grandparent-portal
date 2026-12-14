@@ -4,11 +4,14 @@ import { ArrowRight, Check, ChevronLeft, ChevronRight, Download, House, Image, M
 import { departure, memories, photo, still, texas, thailand, travelDemoMemories } from './demo';
 
 import type { Memory } from './demo';
+import SavePhotoButton from './SavePhotoButton.vue';
 import SendToPhoneButton from './SendToPhoneButton.vue';
 import AlbumThumbnail from './AlbumThumbnail.vue';
+import MailboxDeliveryBanner from './MailboxDeliveryBanner.vue';
 import MailboxLetter from './MailboxLetter.vue';
 import { calendarDay, memoryDateLabel } from './memoryDate';
 import { mailboxAttachmentPath, mailboxRequest } from './mailboxApi';
+import { enableMailboxPush, hasMailboxPush, supportsMailboxPush } from './mailboxPush';
 import type { MailboxNote } from './mailboxApi';
 import { sitePath } from './paths';
 import { currentTravelPlace, groupTravelMemories } from './travels';
@@ -40,6 +43,12 @@ const openedNotes = ref<number[]>([]);
 const mailboxPageSize = 10;
 const visibleNoteCount = ref(mailboxPageSize);
 const visibleNotes = computed(() => notes.value.slice(0, visibleNoteCount.value));
+const pushSupported = Boolean(props.profile) && supportsMailboxPush();
+const pushEnabled = ref(false);
+const pushBusy = ref(false);
+const pushStatus = ref('');
+const alertedNotes = new Set<number>();
+const newDelivery = ref<MailboxNote>();
 const acknowledgedNotes = new Set<number>();
 
 const beforeDeparture = computed(() => +now.value < departure);
@@ -184,12 +193,18 @@ const travelPlaces = computed(() => {
   const destinations = travelDemo
     ? groupTravelMemories(travelDemoMemories)
     : groupTravelMemories(uploads.value, travelSettings.value?.current);
-  const current = defaultCurrent.value;
-  if (openPlaceKey.value === current.key && !destinations.some(place => place.key === current.key)) destinations.push(current);
   return destinations;
 });
+const familyDestination = computed(() => {
+  const current = defaultCurrent.value;
+  return travelPlaces.value.find(place => place.key === current.key ||
+    (place.title.toLowerCase() === current.title.toLowerCase() &&
+      place.point && current.point && Math.abs(place.point.lat - current.point.lat) < 0.25 &&
+      Math.abs(place.point.lng - current.point.lng) < 0.25)) ?? current;
+});
 const selectedPlace = computed<TravelPlace | undefined>(() =>
-  travelPlaces.value.find(place => place.key === openPlaceKey.value) ?? travelPlaces.value[0]);
+  openPlaceKey.value === defaultCurrent.value.key ? familyDestination.value :
+    travelPlaces.value.find(place => place.key === openPlaceKey.value) ?? travelPlaces.value[0]);
 const isTravelView = computed(() => view.value === 'travels' || view.value === 'travel-gallery');
 let travelRequestId = 0;
 
@@ -453,6 +468,14 @@ async function refreshMailbox() {
   try {
     const received = await mailboxRequest<MailboxNote[]>(mailboxPath, undefined, feedRequest.signal);
     notes.value = received.map(note => acknowledgedNotes.has(note.id) ? { ...note, read: true } : note);
+    const arrivals = notes.value.filter(note => !note.read && !alertedNotes.has(note.id));
+    if (props.profile && arrivals.length) {
+      arrivals.forEach(note => alertedNotes.add(note.id));
+      newDelivery.value = arrivals[0];
+    }
+    if (newDelivery.value && !notes.value.some(note => note.id === newDelivery.value?.id && !note.read)) {
+      newDelivery.value = undefined;
+    }
   } catch {
     mailboxError.value = 'Could not refresh your notes. Try again in a moment.';
   } finally {
@@ -462,6 +485,7 @@ async function refreshMailbox() {
 
 async function openMessage(note: MailboxNote) {
   openedNotes.value = [...openedNotes.value, note.id];
+  if (note.id === newDelivery.value?.id) newDelivery.value = undefined;
   if (note.read) return;
   try {
     // Admin previews track opened letters locally without changing a paired tablet's mailbox.
@@ -517,7 +541,46 @@ function showNotice(title: typeof notice.value) {
   if (title === 'Mailbox') void refreshMailbox();
 }
 
+async function enableDeliveryAlerts() {
+  pushBusy.value = true;
+  pushStatus.value = '';
+  try {
+    pushEnabled.value = await enableMailboxPush();
+    if (!pushEnabled.value) pushStatus.value = 'Allow notifications in your browser settings to get delivery alerts.';
+  } catch {
+    pushStatus.value = 'Could not turn on delivery alerts. Please try again.';
+  } finally {
+    pushBusy.value = false;
+  }
+}
+
+function openMailboxFromNotification(event?: MessageEvent) {
+  if (event && event.data?.type !== 'open-mailbox') return;
+  exitIdle();
+  viewer.value?.close();
+  showNotice('Mailbox');
+}
+
+function readNewDelivery() {
+  const note = newDelivery.value;
+  if (!note) return;
+  exitIdle();
+  showNotice('Mailbox');
+  visibleNoteCount.value = Math.max(mailboxPageSize, notes.value.findIndex(item => item.id === note.id) + 1);
+  void openMessage(note);
+}
+
 onMounted(() => {
+  if (pushSupported) {
+    void hasMailboxPush().then(enabled => { pushEnabled.value = enabled; }).catch(() => {});
+    navigator.serviceWorker.addEventListener('message', openMailboxFromNotification);
+  }
+  if (props.profile && params.get('mailbox') === '1') {
+    const url = new URL(location.href);
+    url.searchParams.delete('mailbox');
+    history.replaceState(history.state, '', url);
+    openMailboxFromNotification();
+  }
   if (travelDemo) void openTravelMap();
   void loadSettings();
   void loadPhoneDelivery();
@@ -533,6 +596,7 @@ onMounted(() => {
   for (const event of idleEvents) window.addEventListener(event, resetIdleTimer, { passive: true });
 });
 onUnmounted(() => {
+  if (pushSupported) navigator.serviceWorker.removeEventListener('message', openMailboxFromNotification);
   feedRequest.abort();
   window.clearInterval(feedTimer);
   document.removeEventListener('visibilitychange', refreshDashboard);
@@ -639,7 +703,7 @@ onUnmounted(() => {
         <button class="mail" @click="showNotice('Mailbox')"><Mail /> Mailbox{{ unreadNotes ? ' (' + unreadNotes + ')' : '' }}</button>
       </header>
       <TravelMap v-if="view === 'travels'" :places="travelPlaces" :selected="selectedPlace"
-        :current="defaultCurrent" :settings="travelSettings" @find="openTravelMap(true)" @select="openPlaceKey = $event"
+        :current="familyDestination" :settings="travelSettings" @find="openTravelMap(true)" @select="openPlaceKey = $event"
         @gallery="view = 'travel-gallery'" @memory="openViewer" />
       <div v-else class="album-body">
         <div v-if="view === 'albums'">
@@ -733,8 +797,9 @@ onUnmounted(() => {
           <div class="viewer-photo-actions">
             <SendToPhoneButton v-if="viewed.kind !== 'video'" :key="viewed.image"
               :image="viewed.image" :profile="mailboxProfile" :ready="phoneDeliveryReady" />
-            <a class="viewer-download" :href="viewerDownload.href" :download="viewerDownload.name">
-              <Download aria-hidden="true" /> {{ viewed.kind === 'video' ? 'Download video' : 'Download photo' }}
+            <SavePhotoButton v-if="viewed.kind !== 'video'" :key="viewed.image" :url="photo(viewed.image)" :name="viewed.alt" />
+            <a v-else class="viewer-download" :href="viewerDownload.href" :download="viewerDownload.name">
+              <Download aria-hidden="true" /> Download video
             </a>
           </div>
         </footer>
@@ -745,6 +810,10 @@ onUnmounted(() => {
       :aria-label="notice" @click.self="dialog?.close()">
       <h2>{{ notice }}</h2>
       <template v-if="notice === 'Mailbox'">
+        <button v-if="pushSupported && !pushEnabled" type="button" :disabled="pushBusy" @click="enableDeliveryAlerts">
+          Turn on delivery alerts
+        </button>
+        <p v-if="pushStatus" role="status">{{ pushStatus }}</p>
         <p v-if="mailboxError" role="status">{{ mailboxError }}</p>
         <p v-else-if="mailboxLoading && !notes.length" role="status">Opening your mailbox…</p>
         <p v-else-if="!notes.length">No notes yet.</p>
@@ -762,6 +831,9 @@ onUnmounted(() => {
       <p v-else>Calling hasn't been set up yet. Ask your family to add a WhatsApp number in the admin settings.</p>
       <form method="dialog"><button autofocus>Close</button></form>
     </dialog>
+
+    <MailboxDeliveryBanner v-if="newDelivery" :note="newDelivery"
+      @open="readNewDelivery" @dismiss="newDelivery = undefined" />
 
     <Transition name="frame-fade">
       <div v-if="idle" class="idle-frame" role="presentation" aria-label="Picture frame — tap to return" @pointerdown.prevent="exitIdle">

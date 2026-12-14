@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import { mailboxRequest } from './mailboxApi';
 
+const asZ = ref(true);
 const recipient = ref('both');
 const message = ref('');
 const subject = ref('');
@@ -36,11 +37,13 @@ async function sendNote() {
   sent.value = false;
   try {
     const form = new FormData();
+    form.set('sender', asZ.value ? 'Z' : '');
     form.set('audience', recipient.value);
     form.set('subject', subject.value);
     form.set('message', message.value);
     for (const file of files) form.append('attachment', file);
     await mailboxRequest('/api/admin/mailbox', form);
+    asZ.value = true;
     subject.value = '';
     message.value = '';
     attachments.value = [];
@@ -65,6 +68,7 @@ async function sendNote() {
           <option value="c">Granny C</option>
         </select>
       </label>
+      <label class="as-z"><input v-model="asZ" type="checkbox" /> Send as Z</label>
       <label>
         Subject
         <input v-model="subject" type="text" maxlength="80" required @input="sent = false" />

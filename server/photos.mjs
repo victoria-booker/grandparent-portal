@@ -6,6 +6,9 @@ import { dirname, join } from 'node:path';
 import { albumDownload } from './album-download.mjs';
 import { accessRoutes, getSession, json, openDatabase } from './access.mjs';
 import { isJpeg, photoMime, videoMime } from './media-types.mjs';
+import { createMailboxPushRepository } from './db/mailbox-push-repo.mjs';
+import { createMailboxPushController } from './controllers/mailbox-push-controller.mjs';
+import { createMailboxPush } from './services/mailbox-push.mjs';
 import { initMailbox, mailboxRoute } from './mailbox.mjs';
 import { phoneDelivery } from './send-to-phone.mjs';
 import { initTravel, savedPlace, travelRoutes } from './travel.mjs';
@@ -28,6 +31,8 @@ export function photoApi(path, { https = false, cookiePath = '/', whatsapp, ...m
   const access = accessRoutes({ https, cookiePath });
   const travel = travelRoutes(mapOptions);
   const sendToPhone = phoneDelivery(whatsapp);
+  let mailboxPush;
+  let mailboxPushCtrl;
   function connection() {
     if (db) return db;
     db = openDatabase(path);
@@ -64,6 +69,9 @@ export function photoApi(path, { https = false, cookiePath = '/', whatsapp, ...m
     `);
     initTravel(db);
     initMailbox(db);
+    const mailboxPushRepo = createMailboxPushRepository(db);
+    mailboxPush = createMailboxPush(mailboxPushRepo);
+    mailboxPushCtrl = createMailboxPushController(mailboxPushRepo, mailboxPush, json);
     return db;
   }
   // Videos are too large to hold in memory, so they live as files beside the database.
@@ -233,8 +241,9 @@ export function photoApi(path, { https = false, cookiePath = '/', whatsapp, ...m
     if (url.pathname === '/api/travel' || url.pathname.startsWith('/api/admin/travel/')) {
       return travel(connection(), req, res, url, session);
     }
+    if (url.pathname === '/api/mailbox/push') return mailboxPushCtrl(req, res, session);
     if (url.pathname === '/api/mailbox' || url.pathname.startsWith('/api/mailbox/') || url.pathname === '/api/admin/mailbox') {
-      return mailboxRoute(connection(), req, res, url, session, join(mediaDir, 'mailbox'));
+      return mailboxRoute(connection(), req, res, url, session, join(mediaDir, 'mailbox'), mailboxPush.notify);
     }
 
     // Family settings
