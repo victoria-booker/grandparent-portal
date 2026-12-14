@@ -18,13 +18,26 @@ async function send() {
       headers: { 'Content-Type': 'application/json', 'X-Bookers-Action': '1' },
       body: JSON.stringify({ image: props.image, memberId: props.memberId }),
     });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'The photo could not be sent.');
+    const result = response.headers.get('content-type')?.includes('application/json')
+      ? await response.json().catch(() => null)
+      : null;
+    if (!response.ok || (result?.status !== 'accepted' && result?.status !== 'photo-accepted-alert-unconfirmed')) {
+      console.warn('Send to Phone received an unsuccessful or unexpected response.', {
+        status: response.status,
+        contentType: response.headers.get('content-type'),
+        redirected: response.redirected,
+      });
+      status.value = !response.ok && typeof result?.error === 'string'
+        ? result.error
+        : 'We couldn’t confirm the send. Check WhatsApp on your phone.';
+      return;
+    }
     status.value = result.status === 'photo-accepted-alert-unconfirmed'
       ? 'Photo sent. Check WhatsApp if the alert doesn’t arrive.'
       : 'Photo sent. Check WhatsApp on your phone.';
   } catch (error) {
-    status.value = error instanceof Error ? error.message : 'The photo could not be sent.';
+    console.warn('Send to Phone request failed.', error instanceof Error ? error.name : 'Unknown error');
+    status.value = 'We couldn’t confirm the send. Check WhatsApp on your phone.';
   } finally {
     sending.value = false;
   }
