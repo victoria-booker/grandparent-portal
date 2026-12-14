@@ -394,21 +394,6 @@
 .family-card-info strong { font-size: 1.1rem; }
 .family-card-info small { color: var(--muted); font-size: .85rem; }
 .family-chevron { color: var(--muted); width: 20px; height: 20px; }
-.family-add {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 10px;
-  align-items: end;
-}
-.family-add input {
-  min-height: 52px;
-  padding: 0 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: #f8fafd;
-  font: inherit;
-  font-size: 1rem;
-}
 .admin-section label {
   display: grid;
   gap: 4px;
@@ -569,3 +554,67 @@
 /* ---- Section spacing for sub-views ---- */
 .admin-section { margin-top: 20px; }
 .admin-section h2 { margin-bottom: 12px; }
+
+/* ---- Dialog ---- */
+.admin-dialog {
+  border: none;
+  border-radius: var(--radius);
+  padding: 0;
+  max-width: min(440px, calc(100vw - 32px));
+  width: 100%;
+  box-shadow: 0 8px 32px rgba(0,0,0,.18);
+  background: var(--surface);
+  color: var(--text);
+}
+.admin-dialog::backdrop {
+  background: rgba(30,40,60,.45);
+  backdrop-filter: blur(2px);
+}
+.dialog-body {
+  padding: 28px 24px;
+  display: grid;
+  gap: 16px;
+}
+.dialog-body h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+.dialog-body label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+  font-size: .9rem;
+}
+.dialog-body input,
+.dialog-body select {
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #f8fafd;
+  font: inherit;
+  font-size: 1rem;
+}
+.dialog-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 4px;
+}
+.pair-code-dialog { text-align: center; }
+.pair-code-value {
+  display: block;
+  font-size: 2rem;
+  font-weight: 700;
+  letter-spacing: .15em;
+  padding: 16px;
+  background: #f0f4fa;
+  border-radius: var(--radius-sm);
+  color: var(--blue-dark);
+}
+.family-add-btn { margin-top: 8px; }
+
+.place-trigger span { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.place-trigger svg { width: 20px; height: 20px; flex: none; }
+.place-dialog .place-results { max-height: 36dvh; overflow-y: auto; }
+.place-dialog .place-results button { min-height: 48px; }

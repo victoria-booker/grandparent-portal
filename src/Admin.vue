@@ -60,6 +60,17 @@ const frameSaving = ref(false);
 const addingMember = ref(false);
 const newMemberName = ref('');
 const addMemberError = ref('');
+const addMemberDialog = ref<HTMLDialogElement>();
+const pairDialog = ref<HTMLDialogElement>();
+
+function showAddMember() {
+  newMemberName.value = '';
+  addMemberError.value = '';
+  addMemberDialog.value?.showModal();
+}
+function closeAddMember() {
+  addMemberDialog.value?.close();
+}
 const recipients = ref<number[]>([]);
 const everyone = computed(() => members.value.length > 0 && recipients.value.length === members.value.length);
 const memoryAudience = computed({
@@ -77,7 +88,47 @@ const familyStatus = ref('');
 const asZ = ref(false);
 const caption = ref('');
 const albumChoice = ref('');
+const savedAlbums = ref<string[]>([]);
+const albumDialog = ref<HTMLDialogElement>();
 const newAlbum = ref('');
+const albumSaving = ref(false);
+const albumError = ref('');
+let albumTarget: Entry | 'share' | null = null;
+
+function openAlbumDialog(target: Entry | 'share' | null = null) {
+  albumTarget = target;
+  newAlbum.value = '';
+  albumError.value = '';
+  albumDialog.value?.showModal();
+}
+
+async function createAlbum() {
+  if (albumSaving.value || !newAlbum.value.trim()) return;
+  albumSaving.value = true;
+  albumError.value = '';
+  try {
+    const response = await fetch(sitePath('/api/admin/albums'), {
+      method: 'POST', headers: { 'X-Bookers-Upload': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: newAlbum.value.trim() }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Could not create the album.');
+    const name: string = result.name;
+    if (!savedAlbums.value.includes(name)) savedAlbums.value.unshift(name);
+    if (albumTarget === 'share') albumChoice.value = name;
+    else if (albumTarget) await changeAlbum(albumTarget, name);
+    else {
+      clearFilters();
+      albumFilter.value = name;
+      manageNote.value = `Album ready: ${name}`;
+    }
+    albumDialog.value?.close();
+  } catch (failure) {
+    albumError.value = failure instanceof Error ? failure.message : 'Could not create the album.';
+  } finally {
+    albumSaving.value = false;
+  }
+}
 const place = ref('');
 const uploadPlace = ref<SavedPlace | null>(null);
 const uploadPlaceBusy = ref(false);
@@ -153,13 +204,15 @@ watch(selectedThumb, (blob, _, cleanup) => {
   const url = photoPreview.value;
   if (url) cleanup(() => URL.revokeObjectURL(url));
 });
-const albumName = computed(() => albumChoice.value === NEW_ALBUM ? newAlbum.value.trim() : albumChoice.value);
 // Newest album first; the name keeps the spelling of its oldest photo.
 const albumOptions = computed(() => {
   const names = new Map<string, string>();
   for (const item of items.value) {
     const name = item.album.trim();
     if (name) names.set(name.toLowerCase(), name);
+  }
+  for (const name of savedAlbums.value) {
+    if (!names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
   }
   return [...names.values()];
 });
@@ -192,6 +245,7 @@ async function makePairCode(member: { id: number; name: string }) {
     const result = await accessRequest<{ code: string }>('pair-code', { memberId: String(member.id) });
     pairProfile.value = member.name;
     pairCode.value = result.code;
+    pairDialog.value?.showModal();
   } catch (failure) {
     pairError.value = failure instanceof Error ? failure.message : 'Could not create a code.';
   } finally {
@@ -277,6 +331,7 @@ async function addMember() {
       throw new Error(data.error || 'Could not add member.');
     }
     newMemberName.value = '';
+    closeAddMember();
     await loadFamily();
   } catch (failure) {
     addMemberError.value = failure instanceof Error ? failure.message : 'Could not add member.';
@@ -443,8 +498,12 @@ function currentAlbum(item: Entry) {
 }
 
 async function changeAlbum(item: Entry, choice: string) {
-  const name = choice === NEW_ALBUM ? (window.prompt('Name the new album') ?? '').trim() : choice;
-  if ((!name && choice === NEW_ALBUM) || name.toLowerCase() === item.album.trim().toLowerCase()) return;
+  if (choice === NEW_ALBUM) {
+    openAlbumDialog(item);
+    return;
+  }
+  const name = choice;
+  if (name.toLowerCase() === item.album.trim().toLowerCase()) return;
   manageError.value = '';
   try {
     const response = await fetch(sitePath(`/api/admin/photos/${item.id}/album`), {
@@ -494,7 +553,11 @@ async function loadLibrary() {
   }
 }
 onMounted(async () => {
-  await loadLibrary();
+  const albums = fetch(sitePath('/api/admin/albums'))
+    .then(response => response.ok ? response.json() as Promise<string[]> : [])
+    .then(names => { savedAlbums.value = [...new Set([...savedAlbums.value, ...names])]; })
+    .catch(() => { /* Existing memory albums remain available. */ });
+  await Promise.all([loadLibrary(), albums]);
   void backfillThumbnails();
 });
 
@@ -558,7 +621,7 @@ async function publish() {
     let response: Response;
     if (isVideo.value) {
       const query = new URLSearchParams({
-        caption: caption.value, album: albumName.value, location: place.value, placeId: uploadPlace.value?.id ?? '', orientation: orientation.value, sender,
+        caption: caption.value, album: albumChoice.value, location: place.value, placeId: uploadPlace.value?.id ?? '', orientation: orientation.value, sender,
       });
       recipients.value.forEach(id => query.append('recipient', String(id)));
       response = await fetch(sitePath(`/api/admin/videos?${query}`), {
@@ -571,7 +634,7 @@ async function publish() {
       form.set('orientation', orientation.value);
       form.set('caption', caption.value);
       form.set('sender', sender);
-      form.set('album', albumName.value);
+      form.set('album', albumChoice.value);
       form.set('location', place.value);
       if (uploadPlace.value) form.set('placeId', uploadPlace.value.id);
       recipients.value.forEach(id => form.append('recipient', String(id)));
@@ -592,7 +655,6 @@ async function publish() {
     selectedThumb.value = undefined;
     caption.value = '';
     albumChoice.value = '';
-    newAlbum.value = '';
     place.value = '';
     uploadPlace.value = null;
     asZ.value = false;
@@ -653,11 +715,9 @@ async function publish() {
         <label><strong>Caption</strong> <span class="admin-subtle">(optional)</span>
           <textarea v-model="caption" maxlength="240" rows="2" placeholder="Add a little context…" :disabled="saving" />
         </label>
-        <AdminDropdown v-model="albumChoice" label="Album (optional)" show-label
-          :options="memoryAlbums" :disabled="saving" />
-        <label v-if="albumChoice === NEW_ALBUM"><strong>New album name</strong>
-          <input v-model="newAlbum" required maxlength="100" placeholder="For example, Family adventures" :disabled="saving" />
-        </label>
+        <AdminDropdown :model-value="albumChoice" label="Album (optional)" show-label
+          :options="memoryAlbums" :disabled="saving"
+          @update:model-value="value => value === NEW_ALBUM ? openAlbumDialog('share') : albumChoice = value" />
         <PlacePicker v-model:query="place" v-model:place="uploadPlace" v-model:busy="uploadPlaceBusy" :disabled="saving" />
         <p>Posting as <strong>{{ account }}</strong></p>
         <label class="as-z"><input v-model="asZ" type="checkbox" :disabled="saving" /> Send as Z instead</label>
@@ -681,9 +741,11 @@ async function publish() {
       <button class="admin-back" type="button" @click="goBack"><ArrowLeft /> Back</button>
       <h1>Manage memories</h1>
       <p class="admin-subtitle">Search, organize and delete shared photos and videos.</p>
+      <button class="admin-secondary" type="button" @click="openAlbumDialog()">New album</button>
+      <p v-if="manageNote" class="admin-status" role="status">{{ manageNote }}</p>
       <section class="published">
         <p v-if="libraryError" class="admin-error" role="alert">{{ libraryError }}</p>
-        <p v-else-if="!items.length" class="admin-subtle">Your shared photos and videos will appear here.</p>
+        <p v-else-if="!items.length && !savedAlbums.length" class="admin-subtle">Your shared photos and videos will appear here.</p>
         <template v-else>
           <div class="library-tools">
             <input v-model="search" type="search" aria-label="Search memories" placeholder="Search captions, albums, places…" />
@@ -703,7 +765,6 @@ async function publish() {
               </button>
             </div>
           </div>
-          <p v-if="manageNote" class="admin-status" role="status">{{ manageNote }}</p>
           <p v-if="manageError" class="admin-error" role="alert">{{ manageError }}</p>
           <p v-if="!filtered.length" class="admin-subtle">
             No memories match that search. <button type="button" class="text-button" @click="clearFilters">Clear search</button>
@@ -763,11 +824,7 @@ async function publish() {
             <ArrowRight class="family-chevron" />
           </button>
         </div>
-        <form class="family-add" @submit.prevent="addMember">
-          <input v-model="newMemberName" type="text" placeholder="New member name" maxlength="40" :disabled="addingMember" />
-          <button class="admin-secondary" type="submit" :disabled="addingMember || !newMemberName.trim()">Add family member</button>
-        </form>
-        <p v-if="addMemberError" class="admin-error" role="alert">{{ addMemberError }}</p>
+        <button class="admin-secondary family-add-btn" type="button" @click="showAddMember">Add family member</button>
       </template>
 
       <template v-else-if="activeMember">
@@ -818,7 +875,7 @@ async function publish() {
       <p class="admin-subtitle">Set the family's current location for the travel map.</p>
       <div class="family-location-box">
         <PlacePicker v-model:query="currentPlaceQuery" v-model:place="currentPlace" v-model:busy="currentPlaceBusy"
-          :disabled="currentPlaceSaving" label="Current city or region" />
+          :disabled="currentPlaceSaving" require-place label="Current city or region" />
         <div class="place-actions">
           <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy || !currentPlace" @click="saveCurrentPlace()">Save family location</button>
           <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy" @click="saveCurrentPlace(true)">Use default</button>
@@ -850,14 +907,49 @@ async function publish() {
             <button type="button" :disabled="unpairing" @click="unpair(m)">Unpair</button>
           </p>
         </template>
-        <div v-if="pairCode" class="pair-code" role="status">
-          <strong>{{ pairProfile }}'s pairing code</strong>
-          <code>{{ pairCode }}</code>
-          <p>Enter this on the tablet within 15 minutes.</p>
-        </div>
       </section>
     </template>
 
     <p v-if="pairError" class="admin-error" role="alert">{{ pairError }}</p>
+
+    <dialog ref="albumDialog" class="admin-dialog" aria-labelledby="new-album-title"
+      @cancel="albumSaving && $event.preventDefault()">
+      <form class="dialog-body" @submit.prevent="createAlbum">
+        <h2 id="new-album-title">New album</h2>
+        <label>Album name
+          <input v-model="newAlbum" required maxlength="100" :disabled="albumSaving" autofocus />
+        </label>
+        <p v-if="albumError" class="admin-error" role="alert">{{ albumError }}</p>
+        <div class="dialog-actions">
+          <button class="admin-secondary" type="button" :disabled="albumSaving" @click="albumDialog?.close()">Cancel</button>
+          <button class="admin-primary" type="submit" :disabled="albumSaving || !newAlbum.trim()">
+            {{ albumSaving ? 'Creating…' : 'Create album' }}
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Add family member dialog -->
+    <dialog ref="addMemberDialog" class="admin-dialog" @click.self="closeAddMember">
+      <form method="dialog" class="dialog-body" @submit.prevent="addMember">
+        <h2>Add family member</h2>
+        <label>Name <input v-model="newMemberName" type="text" placeholder="e.g. Grandpa Joe" maxlength="40" :disabled="addingMember" autofocus /></label>
+        <p v-if="addMemberError" class="admin-error" role="alert">{{ addMemberError }}</p>
+        <div class="dialog-actions">
+          <button type="button" class="admin-secondary" @click="closeAddMember">Cancel</button>
+          <button type="submit" class="admin-primary" :disabled="addingMember || !newMemberName.trim()">{{ addingMember ? 'Adding…' : 'Add' }}</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Pair code dialog -->
+    <dialog ref="pairDialog" class="admin-dialog" @click.self="pairDialog?.close()">
+      <div class="dialog-body pair-code-dialog">
+        <h2>{{ pairProfile }}'s pairing code</h2>
+        <code class="pair-code-value">{{ pairCode }}</code>
+        <p>Enter this on the tablet within 15 minutes.</p>
+        <button type="button" class="admin-primary" @click="pairDialog?.close()">Done</button>
+      </div>
+    </dialog>
   </main>
 </template>

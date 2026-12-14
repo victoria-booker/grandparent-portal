@@ -16,7 +16,11 @@ describe('pairing a tablet from the admin page', { skip: !chromePath && 'Chrome 
     await app?.stop();
   });
 
-  const pairCode = () => waitFor(() => admin.ev(`document.querySelector('.pair-code code')?.innerText.trim() || null`), { message: 'a pairing code' });
+  const pairCode = async () => {
+    const code = await waitFor(() => admin.ev(`document.querySelector('dialog[open] .pair-code-value')?.innerText.trim() || null`), { message: 'a pairing code' });
+    await admin.click('Done');
+    return code;
+  };
   const pairTabletWith = async code => {
     await tablet.fill('Tablet pairing code', code);
     await tablet.click('Pair tablet');
