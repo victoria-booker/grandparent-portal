@@ -19,12 +19,12 @@ describe('schema — fresh database', () => {
   });
   after(() => rmSync(tmp.dir, { recursive: true, force: true }));
 
-  it('creates all 15 tables', () => {
+  it('creates all expected tables', () => {
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map(r => r.name);
     assert.deepEqual(tables, [
       'access_codes', 'admin_accounts', 'family_members', 'family_settings',
       'frame_settings', 'mailbox_attachments', 'mailbox_notes', 'note_recipients',
-      'photo_recipients', 'photos', 'sessions', 'themes',
+      'photo_recipients', 'photos', 'schema_version', 'sessions', 'themes',
       'travel_geocode_cache', 'travel_places', 'travel_settings',
     ]);
   });

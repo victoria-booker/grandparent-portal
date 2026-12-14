@@ -26,6 +26,7 @@ export function openDatabase(path) {
 
   createTables(db);
   seedDefaults(db);
+  runMigrations(db);
 
   return db;
 }
@@ -155,6 +156,56 @@ function createTables(db) {
       transition TEXT NOT NULL DEFAULT 'crossfade'
     );
   `);
+}
+
+// --- Migrations ---
+// Each migration runs once. The schema_version table tracks which have run.
+// Add new migrations at the end of the array. Never remove or reorder them.
+const migrations = [
+  {
+    name: 'photos_v1_to_v2_recipients',
+    run(db) {
+      const cols = db.prepare("PRAGMA table_info(photos)").all().map(c => c.name);
+      if (!cols.includes('granny_v')) return;
+      db.exec('ALTER TABLE photos RENAME TO photos_old');
+      db.exec(`CREATE TABLE photos (
+        id TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL,
+        caption TEXT NOT NULL, sender TEXT NOT NULL, album TEXT NOT NULL,
+        location TEXT NOT NULL, orientation TEXT NOT NULL, created TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'photo', thumb BLOB, place_id TEXT
+      )`);
+      db.exec(`INSERT INTO photos SELECT id,mime,bytes,caption,sender,album,location,orientation,created,kind,thumb,place_id FROM photos_old`);
+      const rows = db.prepare('SELECT id, granny_v, granny_c FROM photos_old').all();
+      const ins = db.prepare('INSERT INTO photo_recipients (photo_id, member_id) VALUES (?, ?)');
+      for (const r of rows) {
+        if (r.granny_v) ins.run(r.id, 1);
+        if (r.granny_c) ins.run(r.id, 2);
+      }
+      db.exec('DROP TABLE photos_old');
+    },
+  },
+];
+
+function runMigrations(db) {
+  db.exec('CREATE TABLE IF NOT EXISTS schema_version (name TEXT PRIMARY KEY, applied TEXT NOT NULL)');
+  const applied = new Set(db.prepare('SELECT name FROM schema_version').all().map(r => r.name));
+  for (const m of migrations) {
+    if (applied.has(m.name)) continue;
+    // PRAGMA foreign_keys must be set outside a transaction
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec('BEGIN');
+    try {
+      m.run(db);
+      db.prepare('INSERT INTO schema_version (name, applied) VALUES (?, ?)').run(m.name, new Date().toISOString());
+      db.exec('COMMIT');
+      console.log(`Migration applied: ${m.name}`);
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw new Error(`Migration "${m.name}" failed: ${err.message}`);
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
+    }
+  }
 }
 
 function seedDefaults(db) {
