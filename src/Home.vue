@@ -245,6 +245,11 @@ const albums = computed<Album[]>(() => {
   return [...(special ? [special] : []), { key: '', title: 'All memories', memories: libraryMemories.value }, ...rest];
 });
 function albumCover(album: Album) {
+  if (album.key === '') {
+    const regularCover = album.memories.find(memory =>
+      memory.album?.trim().toLowerCase() !== 'special memories' && still(memory));
+    if (regularCover) return regularCover;
+  }
   return album.memories.find(memory => still(memory)) ?? album.memories[0];
 }
 const currentAlbum = computed(() => albums.value.find(album => album.key === openAlbumKey.value) ?? albums.value[0]);
@@ -499,14 +504,17 @@ async function openMessage(note: MailboxNote) {
   }
 }
 
+let phoneDeliveryLoading = false;
 async function loadPhoneDelivery() {
+  if (!memberId || phoneDeliveryLoading || document.hidden) return;
+  phoneDeliveryLoading = true;
   try {
     const response = await fetch(sitePath(`/api/send-to-phone?memberId=${memberId}`), { signal: feedRequest.signal });
-    if (!response.ok) return;
-    const result = await response.json();
-    phoneDeliveryReady.value = result.ready === true;
+    phoneDeliveryReady.value = response.ok && (await response.json()).ready === true;
   } catch {
-    // Keep the action disabled until the portal can confirm it is set up.
+    phoneDeliveryReady.value = false;
+  } finally {
+    phoneDeliveryLoading = false;
   }
 }
 
@@ -533,6 +541,7 @@ function callZ() {
 function refreshDashboard() {
   void refreshFamilyPhotos();
   void refreshMailbox();
+  void loadPhoneDelivery();
 }
 
 function showNotice(title: typeof notice.value) {
@@ -585,7 +594,6 @@ onMounted(() => {
   }
   if (travelDemo) void openTravelMap();
   void loadSettings();
-  void loadPhoneDelivery();
   refreshDashboard();
   feedTimer = window.setInterval(refreshDashboard, 10000);
   document.addEventListener('visibilitychange', refreshDashboard);
