@@ -192,6 +192,9 @@ const travelPlaces = computed(() => {
   const destinations = travelDemo
     ? groupTravelMemories(travelDemoMemories)
     : groupTravelMemories(uploads.value, travelSettings.value?.current);
+  const current = defaultCurrent.value;
+  if (current.point && !destinations.some(d => d.key === current.key))
+    destinations.push(current);
   return destinations;
 });
 const familyDestination = computed(() => {

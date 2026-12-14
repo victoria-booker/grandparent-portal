@@ -43,7 +43,6 @@ describe('world travel map and saved places', { skip: !chromePath && 'Chrome not
         db.prepare(`INSERT INTO photos (id, mime, bytes, caption, sender, album, location, orientation, created, kind)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
           oldId, 'image/jpeg', Buffer.alloc(100), 'Older Cape Town memory', 'Victoria', '', 'Cape Town', 'landscape', '2026-12-01T00:00:00Z', 'photo');
-        db.prepare('INSERT INTO photo_recipients (photo_id, member_id) VALUES (?, ?)').run(oldId, 1);
         db.prepare('INSERT INTO photo_recipients (photo_id, member_id) VALUES (?, ?)').run(oldId, 2);
         db.close();
       },
@@ -69,7 +68,7 @@ describe('world travel map and saved places', { skip: !chromePath && 'Chrome not
   });
 
   it('keeps a legacy label until confirmed and keeps place search admin-only', async () => {
-    const [legacy] = await feed(app, viewerC.cookie, 'c');
+    const [legacy] = await feed(app, viewerC.cookie, 2);
     assert.equal(legacy.location, 'Cape Town');
     assert.equal(legacy.place, null);
     const deny = await fetch(app.url + '/api/admin/travel/search', {
@@ -82,8 +81,8 @@ describe('world travel map and saved places', { skip: !chromePath && 'Chrome not
     await admin.click('Find on map');
     await admin.click('Cape Town, South Africa');
     await admin.click('Save location');
-    await waitFor(async () => (await feed(app, viewerC.cookie, 'c'))[0].place?.name === 'Cape Town', { message: 'confirmed legacy place' });
-    assert.equal((await feed(app, viewerV.cookie, 'v')).length, 0);
+    await waitFor(async () => (await feed(app, viewerC.cookie, 2))[0].place?.name === 'Cape Town', { message: 'confirmed legacy place' });
+    assert.equal((await feed(app, viewerV.cookie, 1)).length, 0);
   });
 
   async function savePlace(query) {
@@ -105,7 +104,7 @@ describe('world travel map and saved places', { skip: !chromePath && 'Chrome not
     await admin.click(texas.label);
     await admin.click('Share memory');
     await admin.waitForText('Memory shared with');
-    assert.equal((await feed(app, viewerC.cookie, 'c')).find(item => item.caption === 'Texas picnic').place.id, texas.id);
+    assert.equal((await feed(app, viewerC.cookie, 2)).find(item => item.caption === 'Texas picnic').place.id, texas.id);
     assert.equal(queries.filter(query => query === 'Texas').length, 1);
   });
 
@@ -116,7 +115,7 @@ describe('world travel map and saved places', { skip: !chromePath && 'Chrome not
     const c = await browser.newPage({ viewport: viewports.tablet, cookie: viewerC.cookie });
     await c.goto(app.url, 'bookers.');
     await c.click('Our Travels');
-    await waitFor(() => c.ev('document.querySelectorAll(".world-map-pin").length === 2'), { message: 'the Texas and Cape Town pins' });
+    await waitFor(() => c.ev('document.querySelectorAll(".world-map-pin").length === 3'), { message: 'the Texas, Cape Town and Lisbon pins' });
     await c.click('Find us now');
     await c.waitForText('Lisbon, Portugal');
     await c.waitForText('Where we are now');
@@ -125,7 +124,7 @@ describe('world travel map and saved places', { skip: !chromePath && 'Chrome not
     const v = await browser.newPage({ viewport: viewports.phone, cookie: viewerV.cookie });
     await v.goto(app.url, 'bookers.');
     await v.click('Our Travels');
-    await waitFor(() => v.ev('document.querySelectorAll(".world-map-pin").length === 1'), { message: 'only the shared Texas pin' });
+    await waitFor(() => v.ev('document.querySelectorAll(".world-map-pin").length === 2'), { message: 'the shared Texas pin and Lisbon current location' });
     assert.equal(await v.ev('Boolean(document.querySelector(".world-map-pin[title=\'Cape Town\']"))'), false);
     assert(await v.ev('document.documentElement.scrollWidth === innerWidth'));
   });

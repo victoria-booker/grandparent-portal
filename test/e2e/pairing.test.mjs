@@ -43,7 +43,7 @@ describe('pairing a tablet from the admin page', { skip: !chromePath && 'Chrome 
 
   it('hides the Pair button for a paired tablet and offers Unpair', async () => {
     await admin.returnToTab();
-    await admin.waitForText('Granny V’s tablet is paired.');
+    await admin.waitForText("Granny V's tablet is paired.");
     assert.equal(await admin.hasButton('Pair Granny V'), false);
     assert.ok(await admin.hasButton('Pair Granny C'), 'the other tablet can still be paired');
     assert.ok(await admin.hasButton('Unpair'));
@@ -53,13 +53,13 @@ describe('pairing a tablet from the admin page', { skip: !chromePath && 'Chrome 
     admin.dialogAnswer = { accept: false, promptText: '' };
     await admin.click('Unpair');
     assert.match(admin.dialogs.at(-1).message, /Unpair Granny V/);
-    assert.ok((await admin.text()).includes('Granny V’s tablet is paired.'));
+    assert.ok((await admin.text()).includes("Granny V's tablet is paired."));
     admin.dialogAnswer = { accept: true, promptText: '' };
   });
 
   it('brings the Pair button back after unpairing', async () => {
     await admin.click('Unpair');
-    await admin.waitForNoText('Granny V’s tablet is paired.');
+    await admin.waitForNoText("Granny V's tablet is paired.");
     assert.ok(await admin.hasButton('Pair Granny V'));
   });
 
@@ -81,9 +81,9 @@ describe('pairing a tablet from the admin page', { skip: !chromePath && 'Chrome 
 
   it('notices an unpair on its own, without anyone touching the tablet (timer)', async () => {
     await admin.returnToTab();
-    await admin.waitForText('Granny V’s tablet is paired.');
+    await admin.waitForText("Granny V's tablet is paired.");
     await admin.click('Unpair');
-    await admin.waitForNoText('Granny V’s tablet is paired.');
+    await admin.waitForNoText("Granny V's tablet is paired.");
     await tablet.waitForText('Re-pair this tablet', 45000); // the tablet re-checks every 30 seconds
   });
 });

@@ -22,7 +22,7 @@ describe('managing shared memories', { skip: !chromePath && 'Chrome not found' }
     await uploadVideo(app, cookie, { caption: 'Second clip', bytes: fakeMp4(), thumb: fakeJpeg(300) });
     browser = await launchBrowser();
     admin = await browser.newPage({ viewport: viewports.phone, cookie });
-    tabletCookie = await pairTablet(app, cookie, 'v');
+    tabletCookie = await pairTablet(app, cookie, 1);
     await admin.goto(`${app.url}/admin`, 'Shared memories');
   });
   after(async () => {
@@ -94,7 +94,7 @@ describe('managing shared memories', { skip: !chromePath && 'Chrome not found' }
       await search('beach 07');
       admin.dialogAnswer = { accept: false, promptText: '' };
       await admin.click('Delete Beach 07');
-      assert.match(admin.dialogs.at(-1).message, /Delete “Beach 07”\?.*can’t be undone/);
+      assert.match(admin.dialogs.at(-1).message, /Delete "Beach 07"\?.*can't be undone/);
       assert.equal(await total(), 25);
     });
 

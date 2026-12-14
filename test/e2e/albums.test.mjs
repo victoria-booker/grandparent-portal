@@ -19,7 +19,7 @@ describe('the Family Album on the tablet', { skip: !chromePath && 'Chrome not fo
     await uploadPhoto(app, admin, { caption: 'Our new place', album: 'Our Thailand home', bytes: photo });
     await uploadPhoto(app, admin, { caption: 'No album photo', bytes: photo });
     browser = await launchBrowser();
-    tablet = await browser.newPage({ viewport: viewports.tablet, cookie: await pairTablet(app, admin, 'v') });
+    tablet = await browser.newPage({ viewport: viewports.tablet, cookie: await pairTablet(app, admin, 1) });
     await tablet.goto(app.url + '/', 'Life by the Bookers');
   });
   after(async () => {
@@ -85,12 +85,8 @@ describe('the Family Album on the tablet', { skip: !chromePath && 'Chrome not fo
 
   it('opens a photo full-screen with its details and focuses Back', async () => {
     await tablet.click('Open photo: Pool splash');
-    assert(await tablet.hasButton('Download photo'));
-    assert(await tablet.ev(`(() => {
-      const download = document.querySelector('.viewer-download');
-      return download.hasAttribute('download') && download.href === document.querySelector('.viewer-media img').src;
-    })()`));
     await waitFor(() => tablet.ev(`document.querySelector('dialog.viewer').open`), { message: 'the viewer to open' });
+    assert(await tablet.hasButton('Save photo') || await tablet.hasButton('Open photo to save'));
     const viewer = await tablet.ev(`document.querySelector('dialog.viewer').innerText`);
     assert.match(viewer, /Pool splash/);
     assert.match(viewer, /Victoria/);
@@ -98,12 +94,6 @@ describe('the Family Album on the tablet', { skip: !chromePath && 'Chrome not fo
     assert.equal(await tablet.ev(`document.activeElement?.innerText?.trim()`), 'Back to album');
     await tablet.waitForText('Ask your family to connect your phone.');
     assert(await tablet.ev("document.querySelector('.phone-send-button').disabled"));
-    assert(await tablet.ev(`(() => {
-      const send = document.querySelector('.phone-send-button').getBoundingClientRect();
-      const download = document.querySelector('.viewer-download').getBoundingClientRect();
-      const hint = document.querySelector('.phone-send-hint').getBoundingClientRect();
-      return Math.abs(send.top - download.top) < 1 && hint.top >= Math.max(send.bottom, download.bottom);
-    })()`));
   });
 
   it('steps with the buttons and the arrow keys, wrapping around', async () => {

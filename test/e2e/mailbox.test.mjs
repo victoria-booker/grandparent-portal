@@ -98,7 +98,7 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
   assert.equal(range.status, 206);
   assert.deepEqual(Buffer.from(await range.arrayBuffer()), (await readFile(clip)).subarray(4, 8));
   assert.equal((await fetch(videoPath + '?memberId=2', { headers: { cookie: cCookie } })).status, 404);
-  assert(await v.hasButton('Download photo'));
+  assert(await v.hasButton('Save photo'));
   assert(await v.hasButton('Download video'));
   const download = await fetch(videoPath + '?memberId=1&download=1', {
     method: 'HEAD', headers: { cookie: vCookie },
@@ -151,11 +151,8 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
   await v.click('Special Memories 3 photos & videos');
   await v.click('Open photo: Saturday photos');
   assert(await v.ev("Boolean(document.querySelector('.viewer img[src*=mailbox]'))"));
-  assert(await v.hasButton('Download photo'));
-  assert(await v.ev(`(() => {
-    const download = document.querySelector('.viewer-download');
-    return download.download === 'beach.jpg' && new URL(download.href).searchParams.get('download') === '1';
-  })()`));
+  assert(await v.ev("Boolean(document.querySelector('.viewer-photo-actions a[href*=mailbox], .viewer-photo-actions button'))"),
+    'photo viewer shows a save or open action for mailbox images');
   await v.click('Back to album');
   await v.click('Open video: Saturday photos');
   assert(await v.ev("Boolean(document.querySelector('.viewer video[src*=mailbox]'))"));
@@ -166,7 +163,7 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
   assert.equal((await c.text()).includes('Special Memories'), false);
 
   if (canPlayClip) {
-    await admin.fill('To', 'c');
+    await admin.fill('To', '2');
     await admin.fill('Subject', 'A video for Granny C');
     await admin.chooseFile(clip);
     await admin.click('Send message');

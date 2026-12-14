@@ -130,6 +130,7 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
 
   it('marks videos in the library list', { skip: skipVideo }, async () => {
     await admin.goto(`${app.url}/admin`, 'Shared memories');
+    await admin.waitForText('Splash video');
     assert.match(await admin.text(), /Video · /);
   });
 
