@@ -8,10 +8,22 @@ const photoLimit = 5_000_000;
 const validPhone = /^\+?[1-9]\d{7,14}$/;
 const validTemplate = /^[a-z0-9_]+$/;
 
-export function whatsappConfig(env) {
-  const legacyRecipients = {};
-  if (env.BOOKERS_WHATSAPP_RECIPIENT_V) legacyRecipients['1'] = env.BOOKERS_WHATSAPP_RECIPIENT_V;
-  if (env.BOOKERS_WHATSAPP_RECIPIENT_C) legacyRecipients['2'] = env.BOOKERS_WHATSAPP_RECIPIENT_C;
+export function whatsappConfig(env, db) {
+  const recipients = {};
+  // Read phone numbers from the database (editable in admin)
+  if (db) {
+    try {
+      const members = db.prepare('SELECT id, phone_number FROM family_members').all();
+      for (const m of members) {
+        if (m.phone_number) recipients[String(m.id)] = m.phone_number;
+      }
+    } catch { /* table may not exist yet during first startup */ }
+  }
+  // Fall back to env vars if database has no numbers
+  if (!Object.keys(recipients).length) {
+    if (env.BOOKERS_WHATSAPP_RECIPIENT_V) recipients['1'] = env.BOOKERS_WHATSAPP_RECIPIENT_V;
+    if (env.BOOKERS_WHATSAPP_RECIPIENT_C) recipients['2'] = env.BOOKERS_WHATSAPP_RECIPIENT_C;
+  }
   return {
     ycloudApiKey: env.BOOKERS_YCLOUD_API_KEY?.trim(),
     ycloudSender: env.BOOKERS_YCLOUD_SENDER?.trim(),
@@ -21,7 +33,8 @@ export function whatsappConfig(env) {
     photoTemplate: env.BOOKERS_WHATSAPP_PHOTO_TEMPLATE || 'family_photo_delivery',
     alertTemplate: env.BOOKERS_WHATSAPP_ALERT_TEMPLATE,
     alertMemberId: env.BOOKERS_WHATSAPP_ALERT_PROFILE === 'v' ? '1' : env.BOOKERS_WHATSAPP_ALERT_PROFILE === 'c' ? '2' : env.BOOKERS_WHATSAPP_ALERT_PROFILE,
-    recipients: legacyRecipients,
+    recipients,
+    db,
   };
 }
 
@@ -51,8 +64,18 @@ export function phoneDelivery(config = {}) {
   const senderReady = useYCloud
     ? Boolean(sender.apiKey && sender.from?.startsWith('+') && validPhone.test(sender.from))
     : Boolean(sender.token && /^\d{5,30}$/.test(sender.phoneId ?? '') && /^v\d+\.\d+$/.test(sender.version ?? ''));
+  function getRecipient(memberId) {
+    // Re-read from DB each time so admin changes take effect immediately
+    if (config.db) {
+      try {
+        const row = config.db.prepare('SELECT phone_number FROM family_members WHERE id = ?').get(memberId);
+        if (row?.phone_number) return row.phone_number;
+      } catch { /* fall through */ }
+    }
+    return config.recipients?.[String(memberId)]?.trim() ?? '';
+  }
   const isConfigured = memberId => Boolean(
-    senderReady && validPhone.test(config.recipients?.[String(memberId)]?.trim() ?? '') &&
+    senderReady && validPhone.test(getRecipient(memberId)) &&
     validTemplate.test(config.photoTemplate ?? '') &&
     (config.alertMemberId !== String(memberId) || validTemplate.test(config.alertTemplate ?? ''))
   );
@@ -74,7 +97,7 @@ export function phoneDelivery(config = {}) {
     if (!memberId || (session.role === 'tablet' && memberId !== Number(session.subject))) {
       return json(res, 403, { error: 'This account cannot send photos for that member.' });
     }
-    const recipient = config.recipients?.[String(memberId)]?.trim();
+    const recipient = getRecipient(memberId);
     const wantsAlert = config.alertMemberId === String(memberId);
     if (!isConfigured(memberId)) {
       return json(res, 503, { error: 'Ask your family to connect your phone.' });

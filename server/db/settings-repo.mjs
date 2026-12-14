@@ -17,7 +17,7 @@ export function createSettingsRepository(db) {
 
     listMembers() {
       return db.prepare(`
-        SELECT fm.id, fm.name, fm.display_name, fm.theme_id, fm.sort_order,
+        SELECT fm.id, fm.name, fm.display_name, fm.phone_number, fm.theme_id, fm.sort_order,
           t.name AS theme_name, t.primary_color, t.accent_color, t.background
         FROM family_members fm LEFT JOIN themes t ON t.id = fm.theme_id
         ORDER BY fm.sort_order, fm.id
@@ -26,7 +26,7 @@ export function createSettingsRepository(db) {
 
     getMember(id) {
       return db.prepare(`
-        SELECT fm.id, fm.name, fm.display_name, fm.theme_id, fm.sort_order,
+        SELECT fm.id, fm.name, fm.display_name, fm.phone_number, fm.theme_id, fm.sort_order,
           t.name AS theme_name, t.primary_color, t.accent_color, t.background
         FROM family_members fm LEFT JOIN themes t ON t.id = fm.theme_id
         WHERE fm.id = ?
@@ -45,10 +45,11 @@ export function createSettingsRepository(db) {
       const current = this.getMember(id);
       if (!current) return null;
       const displayName = data.displayName !== undefined ? String(data.displayName).trim().slice(0, 40) : current.display_name;
+      const phoneNumber = data.phoneNumber !== undefined ? String(data.phoneNumber).replace(/[^0-9+]/g, '').slice(0, 20) : current.phone_number;
       const themeId = data.themeId !== undefined ? data.themeId : current.theme_id;
       const sortOrder = data.sortOrder !== undefined ? data.sortOrder : current.sort_order;
-      db.prepare('UPDATE family_members SET display_name = ?, theme_id = ?, sort_order = ? WHERE id = ?')
-        .run(displayName, themeId, sortOrder, id);
+      db.prepare('UPDATE family_members SET display_name = ?, phone_number = ?, theme_id = ?, sort_order = ? WHERE id = ?')
+        .run(displayName, phoneNumber, themeId, sortOrder, id);
       return this.getMember(id);
     },
 

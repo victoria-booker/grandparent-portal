@@ -47,7 +47,9 @@ const travelRepo = createTravelRepository(db);
 const cookiePath = base ? base + '/' : '/';
 const sessionCtrl = createSessionController(sessionRepo, { https, cookiePath });
 const photoCtrl = createPhotoController(photoRepo, travelRepo, settingsRepo, json);
-const settingsCtrl = createSettingsController(settingsRepo, json);
+const settingsCtrl = createSettingsController(settingsRepo, json, {
+  callNumber: process.env.BOOKERS_YCLOUD_SENDER?.trim() || '',
+});
 const mailboxPush = createMailboxPush(mailboxPushRepo);
 const mailboxPushCtrl = createMailboxPushController(mailboxPushRepo, mailboxPush, json);
 const mailboxCtrl = createMailboxController(mailboxRepo, json, mailboxPush.notify);
@@ -57,8 +59,7 @@ const travelCtrl = createTravelController(travelRepo, json, {
   tileAttribution: process.env.BOOKERS_MAP_ATTRIBUTION,
 });
 
-// Legacy send-to-phone and album-download still use the raw db for now
-const sendToPhone = phoneDelivery(whatsappConfig(process.env));
+const sendToPhone = phoneDelivery(whatsappConfig(process.env, db));
 
 // --- Static file serving ---
 const contentTypes = {

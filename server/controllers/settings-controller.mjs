@@ -1,12 +1,12 @@
 import { readObject } from '../read-json.mjs';
 
-export function createSettingsController(settingsRepo, json) {
+export function createSettingsController(settingsRepo, json, { callNumber = '' } = {}) {
   return async (req, res, url, session) => {
     if (url.pathname === '/api/settings' && req.method === 'GET') {
       if (session.role !== 'tablet') return json(res, 403, { error: 'Tablet access only.' });
       const memberId = Number(session.subject);
       const bundle = settingsRepo.getSettingsForTablet(memberId);
-      return json(res, 200, { whatsapp: bundle.whatsapp, displayName: bundle.displayName });
+      return json(res, 200, { whatsapp: callNumber, displayName: bundle.displayName });
     }
 
     if (url.pathname === '/api/admin/settings' && req.method === 'GET') {
@@ -27,11 +27,12 @@ export function createSettingsController(settingsRepo, json) {
 
       settingsRepo.updateFamilySettings(input);
 
-      if (input.memberId && input.displayName !== undefined) {
-        settingsRepo.updateMember(Number(input.memberId), { displayName: input.displayName });
-      }
-      if (input.memberId && input.themeId !== undefined) {
-        settingsRepo.updateMember(Number(input.memberId), { themeId: input.themeId });
+      if (input.memberId) {
+        const updates = {};
+        if (input.displayName !== undefined) updates.displayName = input.displayName;
+        if (input.themeId !== undefined) updates.themeId = input.themeId;
+        if (input.phoneNumber !== undefined) updates.phoneNumber = input.phoneNumber;
+        if (Object.keys(updates).length) settingsRepo.updateMember(Number(input.memberId), updates);
       }
 
       const family = settingsRepo.getFamilySettings();

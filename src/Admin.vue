@@ -31,7 +31,7 @@ const NEW_ALBUM = '__new__';
 const composingNote = pagePath === '/admin/note';
 const share = ref(pagePath === '/admin/share');
 const items = ref<Entry[]>([]);
-interface Member { id: number; name: string; display_name: string; theme_id: number | null; sort_order: number }
+interface Member { id: number; name: string; display_name: string; phone_number: string; theme_id: number | null; sort_order: number }
 const members = ref<Member[]>([]);
 const recipients = ref<number[]>([]);
 const everyone = computed(() => members.value.length > 0 && recipients.value.length === members.value.length);
@@ -41,7 +41,6 @@ const pairError = ref('');
 const pairing = ref(false);
 const paired = ref<{ id: number; name: string; displayName: string; paired: boolean }[]>([]);
 const unpairing = ref(false);
-const whatsappNumber = ref('');
 const familySaving = ref(false);
 const familyStatus = ref('');
 const asZ = ref(false);
@@ -180,10 +179,9 @@ async function unpair(member: { id: number; name: string }) {
   }
 }
 
-interface FamilyResponse { whatsapp: string; members: Member[] }
+interface FamilyResponse { members: Member[] }
 
 function applyFamily(data: FamilyResponse) {
-  whatsappNumber.value = data.whatsapp || '';
   if (data.members) {
     members.value = data.members;
     if (!recipients.value.length) recipients.value = data.members.map(m => m.id);
@@ -699,11 +697,8 @@ async function publish() {
           <h3>{{ m.name }}</h3>
           <label>Display name <input :value="m.display_name" type="text" :placeholder="m.name" maxlength="40" @change="(e: Event) => { m.display_name = (e.target as HTMLInputElement).value; saveFamily({ memberId: String(m.id), displayName: m.display_name }); }" /></label>
           <p class="admin-hint">The greeting on the tablet, e.g. "Good morning, {{ m.display_name || m.name }}!"</p>
-        </div>
-        <div class="family-member">
-          <h3>Call Z</h3>
-          <label>WhatsApp number <input v-model="whatsappNumber" type="tel" placeholder="15551234567" inputmode="tel" maxlength="20" @change="saveFamily({ whatsapp: whatsappNumber })" /></label>
-          <p class="admin-hint">Both tablets dial this number when Granny taps Call Z.</p>
+          <label>WhatsApp number <input :value="m.phone_number" type="tel" placeholder="+15551234567" inputmode="tel" maxlength="20" @change="(e: Event) => { m.phone_number = (e.target as HTMLInputElement).value; saveFamily({ memberId: String(m.id), phoneNumber: m.phone_number }); }" /></label>
+          <p class="admin-hint">Photos sent to {{ m.display_name || m.name }}'s phone via Send to Phone.</p>
         </div>
         <p v-if="familyStatus" class="admin-status" role="status">{{ familyStatus }}</p>
       </section>

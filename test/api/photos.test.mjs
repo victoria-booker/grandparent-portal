@@ -281,18 +281,18 @@ describe('Family settings', () => {
     assert.ok(data.members.length >= 2);
   });
 
-  it('saves a whatsapp number', async () => {
-    const response = await postSettings(app, adminCookie, { whatsapp: '+15551234567' });
+  it('saves a phone number for a member', async () => {
+    const response = await postSettings(app, adminCookie, { memberId: 1, phoneNumber: '+15551234567' });
     assert.equal(response.status, 200);
     const data = await response.json();
-    assert.equal(data.whatsapp, '+15551234567');
+    assert.equal(data.members.find(m => m.id === 1).phone_number, '+15551234567');
   });
 
-  it('strips non-numeric characters except +', async () => {
-    const response = await postSettings(app, adminCookie, { whatsapp: '(555) 987-6543' });
+  it('strips non-numeric characters except + from phone number', async () => {
+    const response = await postSettings(app, adminCookie, { memberId: 1, phoneNumber: '(555) 987-6543' });
     assert.equal(response.status, 200);
     const data = await response.json();
-    assert.equal(data.whatsapp, '5559876543');
+    assert.equal(data.members.find(m => m.id === 1).phone_number, '5559876543');
   });
 
   it('saves a display name for a member', async () => {
@@ -313,18 +313,10 @@ describe('Family settings', () => {
   });
 
   it('serves settings to the paired tablet', async () => {
-    await postSettings(app, adminCookie, { whatsapp: '+15551234567' });
     const response = await fetch(`${app.url}/api/settings`, { headers: { cookie: tabletCookie } });
     assert.equal(response.status, 200);
     const data = await response.json();
-    assert.equal(data.whatsapp, '+15551234567');
+    assert.equal(typeof data.whatsapp, 'string');
     assert.ok(data.displayName);
-  });
-
-  it('clears the number when empty string is saved', async () => {
-    await postSettings(app, adminCookie, { whatsapp: '' });
-    const response = await fetch(`${app.url}/api/settings`, { headers: { cookie: tabletCookie } });
-    const data = await response.json();
-    assert.equal(data.whatsapp, '');
   });
 });
