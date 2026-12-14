@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ArrowLeft, ArrowRight, ImagePlus, Images, Mail, Phone, Tablet, Video } from 'lucide-vue-next';
+import { ArrowLeft, ArrowRight, Images, Mail, Phone, Tablet, Video } from 'lucide-vue-next';
 import { accessRequest } from './access';
 import { pagePath, sitePath } from './paths';
 import ComposeNote from './ComposeNote.vue';
+import AdminMediaPicker from './AdminMediaPicker.vue';
 import PlacePicker from './PlacePicker.vue';
+import RecipientDropdown from './RecipientDropdown.vue';
 import type { SavedPlace, TravelSettings } from './travels';
 import { travelRequest } from './travelApi';
 import { drawThumb, videoPoster } from './videoPoster';
@@ -51,11 +53,15 @@ interface Member { id: number; name: string; display_name: string; phone_number:
 const members = ref<Member[]>([]);
 const recipients = ref<number[]>([]);
 const everyone = computed(() => members.value.length > 0 && recipients.value.length === members.value.length);
+const memoryAudience = computed({
+  get: () => everyone.value ? null : recipients.value,
+  set: (selection: number[] | null) => { recipients.value = selection ?? members.value.map(member => member.id); },
+});
 const pairCode = ref('');
 const pairProfile = ref('');
 const pairError = ref('');
 const pairing = ref(false);
-const paired = ref<{ id: number; name: string; displayName: string; paired: boolean }[]>([]);
+const paired = ref<{ id: number; name: string; paired: boolean }[]>([]);
 const unpairing = ref(false);
 const familySaving = ref(false);
 const familyStatus = ref('');
@@ -424,10 +430,8 @@ onMounted(async () => {
   void backfillThumbnails();
 });
 
-async function choosePhoto(event: Event) {
+async function choosePhoto([file]: File[]) {
   const selection = ++fileSelection;
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
   selected.value = undefined;
   selectedThumb.value = undefined;
   error.value = '';
@@ -436,13 +440,11 @@ async function choosePhoto(event: Event) {
   const video = videoTypes.includes(file.type);
   if (!video && !photoTypes.includes(file.type)) {
     error.value = 'Choose a JPEG, PNG, or WebP photo, or an MP4, MOV, or WebM video.';
-    input.value = '';
     return;
   }
   const limit = video ? maxVideoMb : maxPhotoMb;
   if (file.size > limit * 1024 * 1024) {
     error.value = `Choose a ${video ? 'video' : 'photo'} under ${limit} MB.`;
-    input.value = '';
     return;
   }
   checkingPhoto.value = true;
@@ -465,7 +467,6 @@ async function choosePhoto(event: Event) {
   } catch {
     if (selection === fileSelection) {
       error.value = 'This photo could not be opened. Try another one.';
-      input.value = '';
     }
   } finally {
     URL.revokeObjectURL(url);
@@ -483,7 +484,7 @@ async function publish() {
   }
   saving.value = true;
   const sender = asZ.value ? 'Z' : props.account;
-  const audienceNames = recipients.value.map(id => members.value.find(m => m.id === id)?.display_name || members.value.find(m => m.id === id)?.name || '');
+  const audienceNames = recipients.value.map(id => members.value.find(m => m.id === id)?.name || '');
   const audience = everyone.value ? 'everyone' : audienceNames.join(' and ');
   try {
     let response: Response;
@@ -576,22 +577,11 @@ async function publish() {
       <h1>Share a memory</h1>
       <p class="admin-subtitle">Signed in as {{ account }}</p>
       <form class="share-form" @submit.prevent="publish">
-        <fieldset :disabled="saving">
-          <legend>Recipient selection</legend>
-          <label class="recipient"><span>Everyone</span><input type="checkbox" :checked="everyone"
-            @change="recipients = everyone ? [] : members.map(m => m.id)" /></label>
-          <label v-for="m in members" :key="m.id" class="recipient"><span>{{ m.display_name || m.name }}</span><input v-model="recipients" type="checkbox" :value="m.id" /></label>
-        </fieldset>
-        <label class="upload-field">
-          <img v-if="photoPreview" :src="photoPreview" alt="" />
-          <Video v-else-if="isVideo" />
-          <ImagePlus v-else />
-          <span class="upload-copy">
-            <strong>{{ checkingPhoto ? 'Checking…' : selected?.name || 'Add photos or videos' }}</strong>
-            <small>{{ selected ? 'Tap to choose a different one' : 'Photos up to 12 MB · Videos up to 150 MB' }}</small>
-          </span>
-          <input type="file" aria-label="Choose a photo or video" :accept="[...photoTypes, ...videoTypes].join(',')" :disabled="saving" @change="choosePhoto" />
-        </label>
+        <RecipientDropdown v-model="memoryAudience" :members="members" multiple :disabled="saving" />
+        <AdminMediaPicker :preview="photoPreview" :video="isVideo"
+          :title="checkingPhoto ? 'Checking…' : selected?.name"
+          :hint="selected ? 'Tap to choose a different one' : 'Photos up to 12 MB · Videos up to 150 MB'"
+          :accept="[...photoTypes, ...videoTypes].join(',')" :disabled="saving" @select="choosePhoto" />
         <label><strong>Caption</strong> <span class="admin-subtle">(optional)</span>
           <textarea v-model="caption" maxlength="240" rows="2" placeholder="Add a little context…" :disabled="saving" />
         </label>
@@ -713,9 +703,9 @@ async function publish() {
       <div v-for="m in members" :key="m.id" class="family-member">
         <h3>{{ m.name }}</h3>
         <label>Display name <input :value="m.display_name" type="text" :placeholder="m.name" maxlength="40" @change="(e: Event) => { m.display_name = (e.target as HTMLInputElement).value; saveFamily({ memberId: String(m.id), displayName: m.display_name }); }" /></label>
-        <p class="admin-hint">The greeting on the tablet, e.g. "Good morning, {{ m.display_name || m.name }}!"</p>
+        <p class="admin-hint">Name used in the tablet greeting.</p>
         <label>WhatsApp number <input :value="m.phone_number" type="tel" placeholder="+15551234567" inputmode="tel" maxlength="20" @change="(e: Event) => { m.phone_number = (e.target as HTMLInputElement).value; saveFamily({ memberId: String(m.id), phoneNumber: m.phone_number }); }" /></label>
-        <p class="admin-hint">Photos sent to {{ m.display_name || m.name }}'s phone via Send to Phone.</p>
+        <p class="admin-hint">Photos sent to {{ m.name }}'s phone via Send to Phone.</p>
       </div>
       <p v-if="familyStatus" class="admin-status" role="status">{{ familyStatus }}</p>
     </template>
@@ -745,17 +735,17 @@ async function publish() {
       <section class="admin-section">
         <h2>Tablet previews</h2>
         <div class="preview-links">
-          <a v-for="m in members" :key="m.id" :href="sitePath(`/?memberId=${m.id}`)" target="_blank" rel="noopener" :aria-label="`Preview ${m.display_name || m.name}`"><Tablet /><span>{{ m.display_name || m.name }}</span><ArrowRight /></a>
+          <a v-for="m in members" :key="m.id" :href="sitePath(`/?memberId=${m.id}`)" target="_blank" rel="noopener" :aria-label="`Preview ${m.name}`"><Tablet /><span>{{ m.name }}</span><ArrowRight /></a>
         </div>
       </section>
 
       <section class="admin-section">
         <h2>Pairing</h2>
         <div v-if="paired.some(m => !m.paired)" class="preview-links">
-          <button v-for="m in paired.filter(m => !m.paired)" :key="m.id" type="button" :disabled="pairing" @click="makePairCode(m)">Pair {{ m.displayName || m.name }}</button>
+          <button v-for="m in paired.filter(m => !m.paired)" :key="m.id" type="button" :disabled="pairing" @click="makePairCode(m)">Pair {{ m.name }}</button>
         </div>
         <template v-for="m in paired.filter(m => m.paired)" :key="m.id">
-          <p class="paired-row"><span>{{ m.displayName || m.name }}'s tablet is paired.</span>
+          <p class="paired-row"><span>{{ m.name }}'s tablet is paired.</span>
             <button type="button" :disabled="unpairing" @click="unpair(m)">Unpair</button>
           </p>
         </template>

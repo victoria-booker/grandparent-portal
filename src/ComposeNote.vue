@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { mailboxRequest } from './mailboxApi';
+import AdminMediaPicker from './AdminMediaPicker.vue';
+import RecipientDropdown from './RecipientDropdown.vue';
 
-interface Member { id: number; name: string; display_name: string | null }
+interface Member { id: number; name: string }
 const members = ref<Member[]>([]);
 const asZ = ref(true);
-const recipient = ref('both');
+const recipient = ref<number[] | null>(null);
 
 onMounted(async () => {
   try {
@@ -16,11 +18,10 @@ onMounted(async () => {
 const message = ref('');
 const subject = ref('');
 const sending = ref(false);
-const attachmentInput = ref<HTMLInputElement>();
 const attachments = ref<File[]>([]);
 
-function selectAttachments() {
-  attachments.value = Array.from(attachmentInput.value?.files ?? []);
+function selectAttachments(files: File[]) {
+  attachments.value = files;
   sent.value = false;
   error.value = '';
 }
@@ -47,7 +48,7 @@ async function sendNote() {
   try {
     const form = new FormData();
     form.set('sender', asZ.value ? 'Z' : '');
-    form.set('audience', recipient.value);
+    form.set('audience', String(recipient.value?.[0] ?? 'both'));
     form.set('subject', subject.value);
     form.set('message', message.value);
     for (const file of files) form.append('attachment', file);
@@ -56,7 +57,6 @@ async function sendNote() {
     subject.value = '';
     message.value = '';
     attachments.value = [];
-    if (attachmentInput.value) attachmentInput.value.value = '';
     sent.value = true;
   } catch (failure) {
     error.value = failure instanceof Error ? failure.message : 'Could not send the message.';
@@ -69,13 +69,7 @@ async function sendNote() {
 <template>
   <form class="share-form" @submit.prevent="sendNote">
     <fieldset :disabled="sending">
-      <label>
-        To
-        <select v-model="recipient">
-          <option value="both">Everyone</option>
-          <option v-for="m in members" :key="m.id" :value="String(m.id)">{{ m.display_name || m.name }}</option>
-        </select>
-      </label>
+      <RecipientDropdown v-model="recipient" :members="members" :disabled="sending" />
       <label class="as-z"><input v-model="asZ" type="checkbox" /> Send as Z</label>
       <label>
         Subject
@@ -85,13 +79,10 @@ async function sendNote() {
         Your message
         <textarea v-model="message" rows="5" maxlength="500" @input="sent = false" />
       </label>
-      <label>
-        Attach photos or videos
-        <input ref="attachmentInput" type="file" multiple
-          accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,.mov"
-          aria-describedby="note-attachment-limits" @change="selectAttachments" />
-      </label>
-      <small id="note-attachment-limits">Up to 6 files and 150 MB total. Photos up to 12 MB each.</small>
+      <AdminMediaPicker multiple :disabled="sending"
+        accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,.mov"
+        :title="attachments.length ? `${attachments.length} ${attachments.length === 1 ? 'file' : 'files'} selected` : undefined"
+        hint="Up to 6 files and 150 MB total. Photos up to 12 MB each." @select="selectAttachments" />
       <ul v-if="attachments.length" class="note-attachment-list">
         <li v-for="(file, index) in attachments" :key="index">{{ file.name }}</li>
       </ul>

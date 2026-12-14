@@ -20,6 +20,7 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
     app = await startApp({
       prepare: path => {
         const db = openDatabase(path);
+        db.prepare('UPDATE family_members SET display_name = ? WHERE id = 1').run('Nana');
         db.prepare(`INSERT INTO photos (id, mime, bytes, caption, sender, album, location, orientation, created, kind)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
           '11111111-1111-1111-1111-111111111111', 'image/jpeg', readFileSync(photos('dinner.jpg')),
@@ -53,6 +54,25 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
       { message: `the album dropdown to list ${expected.join(', ')} (saw ${JSON.stringify(await options())})` });
   };
   const finishedChecking = () => waitFor(async () => !(await admin.text()).includes('Checking…'), { timeout: 20000, message: 'the file to be checked' });
+
+  it('uses the family name throughout Admin when the tablet greeting has a different name', async () => {
+    await admin.goto(`${app.url}/admin/share`, 'Share a memory');
+    await admin.click('To Everyone');
+    await admin.waitForText('Granny V');
+    assert.doesNotMatch(await admin.text(), /Nana/);
+    await admin.click('Granny V');
+    assert.ok(await admin.hasButton('To Granny V'));
+
+    await admin.goto(`${app.url}/admin/note`, 'Send a special delivery');
+    await admin.click('To Everyone');
+    await admin.waitForText('Granny V');
+    assert.doesNotMatch(await admin.text(), /Nana/);
+
+    await admin.goto(`${app.url}/admin/tablets`, 'Tablet settings');
+    await admin.waitForText('Pair Granny V');
+    assert.ok(await admin.hasButton('Preview Granny V'));
+    assert.doesNotMatch(await admin.text(), /Nana/);
+  });
 
   async function share({ file, caption, album, newAlbum }) {
     await admin.goto(`${app.url}/admin/share`, 'Share a memory');

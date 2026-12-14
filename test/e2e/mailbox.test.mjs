@@ -27,7 +27,8 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
   await admin.fill('Subject', 'Hello from home');
   await admin.click('Send message');
   await admin.waitForText('Message sent.');
-  await admin.fill('To', '1');
+  await admin.click('To Everyone');
+  await admin.click('Granny V');
   await admin.fill('Subject', 'Saturday photos');
   await admin.fill('Your message', 'This one is for Granny V.');
   const realClip = join(app.dir, 'message-clip.webm');
@@ -163,7 +164,8 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
   assert.equal((await c.text()).includes('Special Memories'), false);
 
   if (canPlayClip) {
-    await admin.fill('To', '2');
+    await admin.click('To Granny V');
+    await admin.click('Granny C');
     await admin.fill('Subject', 'A video for Granny C');
     await admin.chooseFile(clip);
     await admin.click('Send message');
