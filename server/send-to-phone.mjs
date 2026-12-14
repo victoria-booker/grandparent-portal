@@ -2,7 +2,7 @@ import { openAsBlob } from 'node:fs';
 import { json } from './http-utils.mjs';
 import { albumEntries } from './album-download.mjs';
 import { readObject } from './read-json.mjs';
-import { sendWhatsAppTemplate } from './whatsapp-client.mjs';
+import { sendWhatsAppTemplate, sendYCloudMessage } from './whatsapp-client.mjs';
 
 const photoLimit = 5_000_000;
 const validPhone = /^\+?[1-9]\d{7,14}$/;
@@ -13,6 +13,8 @@ export function whatsappConfig(env) {
   if (env.BOOKERS_WHATSAPP_RECIPIENT_V) legacyRecipients['1'] = env.BOOKERS_WHATSAPP_RECIPIENT_V;
   if (env.BOOKERS_WHATSAPP_RECIPIENT_C) legacyRecipients['2'] = env.BOOKERS_WHATSAPP_RECIPIENT_C;
   return {
+    ycloudApiKey: env.BOOKERS_YCLOUD_API_KEY?.trim(),
+    ycloudSender: env.BOOKERS_YCLOUD_SENDER?.trim(),
     token: env.BOOKERS_WHATSAPP_ACCESS_TOKEN,
     phoneId: env.BOOKERS_WHATSAPP_PHONE_NUMBER_ID,
     version: env.BOOKERS_WHATSAPP_API_VERSION || 'v25.0',
@@ -41,9 +43,16 @@ async function deliveryPhoto(db, photo) {
 export function phoneDelivery(config = {}) {
   const activeMembers = new Set();
   const recent = new Map();
+  const useYCloud = Boolean(config.ycloudApiKey || config.ycloudSender);
+  const sender = useYCloud
+    ? { apiKey: config.ycloudApiKey, from: config.ycloudSender }
+    : { token: config.token, phoneId: config.phoneId, version: config.version };
+  const sendMessage = useYCloud ? sendYCloudMessage : sendWhatsAppTemplate;
+  const senderReady = useYCloud
+    ? Boolean(sender.apiKey && sender.from?.startsWith('+') && validPhone.test(sender.from))
+    : Boolean(sender.token && /^\d{5,30}$/.test(sender.phoneId ?? '') && /^v\d+\.\d+$/.test(sender.version ?? ''));
   const isConfigured = memberId => Boolean(
-    config.token && /^\d{5,30}$/.test(config.phoneId ?? '') &&
-    validPhone.test(config.recipients?.[String(memberId)]?.trim() ?? '') && /^v\d+\.\d+$/.test(config.version ?? '') &&
+    senderReady && validPhone.test(config.recipients?.[String(memberId)]?.trim() ?? '') &&
     validTemplate.test(config.photoTemplate ?? '') &&
     (config.alertMemberId !== String(memberId) || validTemplate.test(config.alertTemplate ?? ''))
   );
@@ -84,17 +93,16 @@ export function phoneDelivery(config = {}) {
       const photo = entries?.[0];
       if (!photo?.mime.startsWith('image/')) return json(res, 404, { error: 'This photo is unavailable.' });
       const photoBlob = await deliveryPhoto(db, photo);
-      const sender = { token: config.token, phoneId: config.phoneId, version: config.version, recipient };
-      await sendWhatsAppTemplate({ ...sender, photoBlob, templateName: config.photoTemplate }, config.request);
+      await sendMessage({ ...sender, recipient, photoBlob, templateName: config.photoTemplate }, config.request);
       photoAccepted = true;
       recent.set(memberId, { image: input.image, at: Date.now() });
       if (wantsAlert) {
-        await sendWhatsAppTemplate({ ...sender, templateName: config.alertTemplate }, config.request);
+        await sendMessage({ ...sender, recipient, templateName: config.alertTemplate }, config.request);
       }
       return json(res, 200, { status: 'accepted' });
     } catch (error) {
       if (photoAccepted) return json(res, 200, { status: 'photo-accepted-alert-unconfirmed' });
-      const rejected = /^WhatsApp \/(?:media|messages) returned HTTP \d+/.test(error.message);
+      const rejected = /^(?:WhatsApp|YCloud) \/(?:media|messages).* returned HTTP \d+/.test(error.message);
       return json(res, 502, { error: rejected
         ? "WhatsApp couldn't accept this send. Ask your family to check the delivery setup."
         : "We couldn't confirm the send. Check WhatsApp before trying again." });

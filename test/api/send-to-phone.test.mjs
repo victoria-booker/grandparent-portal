@@ -89,3 +89,66 @@ test('sends only a photo when the member does not need a separate alert', async 
   assert.equal(calls[0].template.name, 'family_photo_delivery');
   assert.equal(calls[0].to, '12025550101');
 });
+
+test('YCloud sends a regular photo and alert when the window is open', async t => {
+  const db = database(t);
+  const calls = [];
+  const route = phoneDelivery({
+    ...config,
+    ycloudApiKey: 'test-key',
+    ycloudSender: '+12025550199',
+    request: async (url, options) => {
+      assert.equal(options.headers['X-API-Key'], 'test-key');
+      assert.equal(options.headers.Authorization, undefined);
+      if (url.endsWith('/media/%2B12025550199/upload')) {
+        assert.equal(options.body.get('file').type, 'image/jpeg');
+        calls.push('upload');
+        return Response.json({ id: 'media-id' });
+      }
+      assert.equal(url, 'https://api.ycloud.com/v2/whatsapp/messages/sendDirectly');
+      calls.push(JSON.parse(options.body));
+      return Response.json({ id: 'accepted', status: 'accepted' });
+    },
+  });
+
+  assert.equal((await send(db, route, 1, { memberId: 1, image: 'villa' })).status, 200);
+  assert.equal(calls[0], 'upload');
+  assert.equal(calls[1].from, '+12025550199');
+  assert.equal(calls[1].to, '+12025550100');
+  assert.equal(calls[1].type, 'image');
+  assert.equal(calls[1].image.id, 'media-id');
+  assert.equal(calls[2].type, 'text');
+  assert.equal(calls.length, 3);
+});
+
+test('YCloud falls back only on a confirmed closed messaging window', async t => {
+  const db = database(t);
+  for (const code of ['131047', '131056']) {
+    const calls = [];
+    const route = phoneDelivery({
+      ...config,
+      alertMemberId: undefined,
+      ycloudApiKey: 'test-key',
+      ycloudSender: '+12025550199',
+      request: async (url, options) => {
+        if (url.endsWith('/upload')) return Response.json({ id: 'media-id' });
+        const message = JSON.parse(options.body);
+        calls.push(message);
+        if (message.type === 'image') {
+          return Response.json({ error: { whatsappApiError: { code } } }, { status: 400 });
+        }
+        return Response.json({ id: 'accepted', status: 'accepted' });
+      },
+    });
+    const response = await send(db, route, 1, { memberId: 1, image: 'villa' });
+    if (code === '131047') {
+      assert.equal(response.status, 200);
+      assert.deepEqual(calls.map(call => call.type), ['image', 'template']);
+      assert.equal(calls[1].template.name, 'family_photo_delivery');
+      assert.equal(calls[1].template.components[0].parameters[0].image.id, 'media-id');
+    } else {
+      assert.equal(response.status, 502);
+      assert.deepEqual(calls.map(call => call.type), ['image']);
+    }
+  }
+});

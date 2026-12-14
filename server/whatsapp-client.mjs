@@ -1,5 +1,64 @@
 import { photoMime } from './media-types.mjs';
 
+async function photoUploadForm(photoBlob) {
+  const mime = photoMime(Buffer.from(await photoBlob.slice(0, 12).arrayBuffer()));
+  if (!['image/jpeg', 'image/png'].includes(mime) || photoBlob.size > 5_000_000) {
+    throw new Error('Choose a JPEG or PNG photo up to 5 MB.');
+  }
+  const form = new FormData();
+  form.set('file', photoBlob.slice(0, photoBlob.size, mime), mime === 'image/png' ? 'photo.png' : 'photo.jpg');
+  return form;
+}
+
+function imageHeader(id) {
+  return [{ type: 'header', parameters: [{ type: 'image', image: { id } }] }];
+}
+
+export async function sendYCloudMessage({ apiKey, from, recipient, templateName, photoBlob }, request = fetch) {
+  async function post(path, body, headers = {}) {
+    const response = await request('https://api.ycloud.com/v2/whatsapp' + path, {
+      method: 'POST',
+      headers: { ...headers, 'X-API-Key': apiKey },
+      body,
+      signal: AbortSignal.timeout(30_000),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(`YCloud ${path} returned HTTP ${response.status}.`);
+      error.whatsAppCode = String(result.error?.whatsappApiError?.code ?? '');
+      throw error;
+    }
+    return result;
+  }
+
+  const template = { name: templateName, language: { code: 'en_US' } };
+  let serviceMessage = { type: 'text', text: { body: 'The photo you requested from the Family Portal has been sent!' } };
+  if (photoBlob) {
+    const form = await photoUploadForm(photoBlob);
+    const uploaded = await post(`/media/${encodeURIComponent(from)}/upload`, form);
+    if (typeof uploaded.id !== 'string' || !uploaded.id) throw new Error('YCloud did not return a media ID.');
+    template.components = imageHeader(uploaded.id);
+    serviceMessage = { type: 'image', image: { id: uploaded.id, caption: 'Here’s the photo you requested from the Family Portal.' } };
+  }
+
+  async function send(message) {
+    const result = await post('/messages/sendDirectly', JSON.stringify({
+      from, to: '+' + recipient.replace(/^\+/, ''), ...message,
+    }), { 'Content-Type': 'application/json' });
+    if (typeof result.id !== 'string' || !result.id || result.status?.toLowerCase() === 'failed') {
+      throw new Error('YCloud did not confirm acceptance of the message.');
+    }
+  }
+
+  try {
+    await send(serviceMessage);
+  } catch (error) {
+    // Only a definitive rejection for a closed window can safely trigger a billable resend.
+    if (error.whatsAppCode !== '131047') throw error;
+    await send({ type: 'template', template });
+  }
+}
+
 export async function sendWhatsAppTemplate({
   token, phoneId, version, recipient, templateName, photoBlob,
 }, request = fetch) {
@@ -22,16 +81,11 @@ export async function sendWhatsAppTemplate({
 
   const template = { name: templateName, language: { code: 'en_US' } };
   if (photoBlob) {
-    const mime = photoMime(Buffer.from(await photoBlob.slice(0, 12).arrayBuffer()));
-    if (!['image/jpeg', 'image/png'].includes(mime) || photoBlob.size > 5_000_000) {
-      throw new Error('Choose a JPEG or PNG photo up to 5 MB.');
-    }
-    const form = new FormData();
+    const form = await photoUploadForm(photoBlob);
     form.set('messaging_product', 'whatsapp');
-    form.set('file', photoBlob.slice(0, photoBlob.size, mime), mime === 'image/png' ? 'photo.png' : 'photo.jpg');
     const uploaded = await post('/media', form);
     if (typeof uploaded.id !== 'string' || !uploaded.id) throw new Error('Meta did not return a media ID.');
-    template.components = [{ type: 'header', parameters: [{ type: 'image', image: { id: uploaded.id } }] }];
+    template.components = imageHeader(uploaded.id);
   }
 
   const result = await post('/messages', JSON.stringify({
