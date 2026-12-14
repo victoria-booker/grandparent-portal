@@ -184,6 +184,23 @@ const migrations = [
       db.exec('DROP TABLE photos_old');
     },
   },
+  {
+    name: 'fix_photo_recipients_fk',
+    run(db) {
+      // After renaming photos→photos_old, SQLite rewrote the FK in
+      // photo_recipients to point at photos_old. Dropping photos_old
+      // left a dangling reference. Rebuild the table with the correct FK.
+      const rows = db.prepare('SELECT photo_id, member_id FROM photo_recipients').all();
+      db.exec('DROP TABLE photo_recipients');
+      db.exec(`CREATE TABLE photo_recipients (
+        photo_id TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+        member_id INTEGER NOT NULL REFERENCES family_members(id) ON DELETE CASCADE,
+        PRIMARY KEY (photo_id, member_id)
+      )`);
+      const ins = db.prepare('INSERT INTO photo_recipients (photo_id, member_id) VALUES (?, ?)');
+      for (const r of rows) ins.run(r.photo_id, r.member_id);
+    },
+  },
 ];
 
 function runMigrations(db) {
