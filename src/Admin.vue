@@ -38,7 +38,7 @@ const pairCode = ref('');
 const pairProfile = ref('');
 const pairError = ref('');
 const pairing = ref(false);
-const paired = ref({ v: false, c: false });
+const paired = ref<{ id: number; name: string; displayName: string; paired: boolean }[]>([]);
 const unpairing = ref(false);
 const whatsappNumber = ref('');
 const nameV = ref('');
@@ -142,14 +142,14 @@ const saving = ref(false);
 const checkingPhoto = ref(false);
 let fileSelection = 0;
 
-async function makePairCode(profile: 'v' | 'c') {
+async function makePairCode(member: { id: number; name: string }) {
   if (pairing.value) return;
   pairing.value = true;
   pairError.value = '';
   pairCode.value = '';
   try {
-    const result = await accessRequest<{ code: string }>('pair-code', { profile });
-    pairProfile.value = profile === 'v' ? 'Granny V' : 'Granny C';
+    const result = await accessRequest<{ code: string }>('pair-code', { memberId: String(member.id) });
+    pairProfile.value = member.name;
     pairCode.value = result.code;
   } catch (failure) {
     pairError.value = failure instanceof Error ? failure.message : 'Could not create a code.';
@@ -168,13 +168,12 @@ async function loadPairing() {
   }
 }
 
-async function unpair(profile: 'v' | 'c') {
-  const name = profile === 'v' ? 'Granny V' : 'Granny C';
-  if (unpairing.value || !window.confirm(`Unpair ${name}’s tablet? It will need a new pairing code to show memories again.`)) return;
+async function unpair(member: { id: number; name: string }) {
+  if (unpairing.value || !window.confirm(`Unpair ${member.name}'s tablet? It will need a new pairing code to show memories again.`)) return;
   unpairing.value = true;
   pairError.value = '';
   try {
-    paired.value = await accessRequest<{ v: boolean; c: boolean }>('unpair', { profile });
+    paired.value = await accessRequest<typeof paired.value>('unpair', { memberId: String(member.id) });
   } catch (failure) {
     pairError.value = failure instanceof Error ? failure.message : 'Could not unpair the tablet.';
   } finally {
@@ -312,8 +311,8 @@ function togglePage() {
 
 async function deleteMemories(targets: Entry[]) {
   if (!targets.length || deleting.value) return;
-  const what = targets.length === 1 ? `“${targets[0].caption}”` : `${targets.length} memories`;
-  if (!window.confirm(`Delete ${what}? It will disappear from the tablets for good, and this can’t be undone.`)) return;
+  const what = targets.length === 1 ? `"${targets[0].caption}"` : `${targets.length} memories`;
+  if (!window.confirm(`Delete ${what}? It will disappear from the tablets for good, and this can't be undone.`)) return;
   deleting.value = true;
   manageError.value = '';
   manageNote.value = '';
@@ -679,20 +678,18 @@ async function publish() {
       </section>
       <section class="admin-previews" aria-labelledby="pairing-heading">
         <h2 id="pairing-heading">Pair a tablet</h2>
-        <div v-if="!paired.v || !paired.c" class="preview-links">
-          <button v-if="!paired.v" type="button" :disabled="pairing" @click="makePairCode('v')">Pair Granny V</button>
-          <button v-if="!paired.c" type="button" :disabled="pairing" @click="makePairCode('c')">Pair Granny C</button>
+        <div v-if="paired.some(m => !m.paired)" class="preview-links">
+          <button v-for="m in paired.filter(m => !m.paired)" :key="m.id" type="button" :disabled="pairing" @click="makePairCode(m)">Pair {{ m.displayName || m.name }}</button>
         </div>
-        <p v-if="paired.v" class="paired-row"><span>Granny V’s tablet is paired.</span>
-          <button type="button" :disabled="unpairing" @click="unpair('v')">Unpair</button>
-        </p>
-        <p v-if="paired.c" class="paired-row"><span>Granny C’s tablet is paired.</span>
-          <button type="button" :disabled="unpairing" @click="unpair('c')">Unpair</button>
-        </p>
+        <template v-for="m in paired.filter(m => m.paired)" :key="m.id">
+          <p class="paired-row"><span>{{ m.displayName || m.name }}'s tablet is paired.</span>
+            <button type="button" :disabled="unpairing" @click="unpair(m)">Unpair</button>
+          </p>
+        </template>
         <div v-if="pairCode" class="pair-code" role="status">
-          <strong>{{ pairProfile }}’s pairing code</strong>
+          <strong>{{ pairProfile }}'s pairing code</strong>
           <code>{{ pairCode }}</code>
-          <p>Enter this on her tablet within 15 minutes.</p>
+          <p>Enter this on the tablet within 15 minutes.</p>
         </div>
       </section>
 
