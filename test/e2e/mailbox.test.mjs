@@ -20,7 +20,7 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
   const cCookie = await pairTablet(app, adminCookie, 2);
   const admin = await browser.newPage({ viewport: viewports.phone, cookie: adminCookie });
   await admin.goto(app.url + '/admin', 'Family administration');
-  await admin.click('Send a special message');
+  await admin.click('Send a special delivery');
   await admin.waitForText('Your message');
   await admin.fill('Your message', 'Hello to both Grannies!');
   assert(await admin.ev("document.querySelector('button[type=submit]').disabled"));

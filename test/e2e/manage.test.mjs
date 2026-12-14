@@ -23,7 +23,7 @@ describe('managing shared memories', { skip: !chromePath && 'Chrome not found' }
     browser = await launchBrowser();
     admin = await browser.newPage({ viewport: viewports.phone, cookie });
     tabletCookie = await pairTablet(app, cookie, 1);
-    await admin.goto(`${app.url}/admin`, 'Shared memories');
+    await admin.goto(`${app.url}/admin/manage`, 'Manage memories');
   });
   after(async () => {
     await browser?.close();

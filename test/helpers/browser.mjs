@@ -104,13 +104,18 @@ export async function launchBrowser() {
       async click(label) {
         const clicked = await waitFor(() => page.ev(`(() => {
           const wanted = ${JSON.stringify(label)};
+          const norm = t => t.trim().replace(/\\s+/g, ' ');
           const el = [...document.querySelectorAll('button,a')].find(b => !b.disabled &&
-            (b.innerText.trim().replace(/\\s+/g, ' ') === wanted || b.getAttribute('aria-label') === wanted));
+            (norm(b.innerText) === wanted || norm(b.innerText).startsWith(wanted + ' ') || b.getAttribute('aria-label') === wanted));
           if (!el) return false; el.click(); return true; })()`), { timeout: 5000, message: `a button or link named "${label}"` });
         return clicked;
       },
-      hasButton: label => page.ev(`[...document.querySelectorAll('button,a')].some(b =>
-        b.innerText.trim().replace(/\\s+/g, ' ') === ${JSON.stringify(label)} || b.getAttribute('aria-label') === ${JSON.stringify(label)})`),
+      hasButton: label => page.ev(`(() => {
+        const wanted = ${JSON.stringify(label)};
+        const norm = t => t.trim().replace(/\\s+/g, ' ');
+        return [...document.querySelectorAll('button,a')].some(b =>
+          norm(b.innerText) === wanted || norm(b.innerText).startsWith(wanted + ' ') || b.getAttribute('aria-label') === wanted);
+      })()`),
       /** Types into the input, textarea, or select inside the label containing this text. */
       async fill(labelText, value) {
         const done = await page.ev(`(() => {

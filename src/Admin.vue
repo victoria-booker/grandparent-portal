@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ArrowLeft, ArrowRight, ImagePlus, Images, Mail, Tablet, Video } from 'lucide-vue-next';
+import { ArrowLeft, ArrowRight, ImagePlus, Images, Mail, Phone, Tablet, Video } from 'lucide-vue-next';
 import { accessRequest } from './access';
 import { pagePath, sitePath } from './paths';
 import ComposeNote from './ComposeNote.vue';
@@ -28,8 +28,24 @@ const videoTypes = ['video/mp4', 'video/quicktime', 'video/webm'];
 const maxPhotoMb = 12;
 const maxVideoMb = 150;
 const NEW_ALBUM = '__new__';
-const composingNote = pagePath === '/admin/note';
-const share = ref(pagePath === '/admin/share');
+type AdminView = 'dashboard' | 'share' | 'note' | 'manage' | 'family' | 'location' | 'tablets' | 'call';
+function viewFromPath(path: string): AdminView {
+  if (path.startsWith('/admin/share')) return 'share';
+  if (path.startsWith('/admin/note')) return 'note';
+  if (path.startsWith('/admin/manage')) return 'manage';
+  if (path.startsWith('/admin/family')) return 'family';
+  if (path.startsWith('/admin/location')) return 'location';
+  if (path.startsWith('/admin/tablets')) return 'tablets';
+  if (path.startsWith('/admin/call')) return 'call';
+  return 'dashboard';
+}
+const view = ref<AdminView>(viewFromPath(pagePath));
+function navigate(to: AdminView) {
+  view.value = to;
+  const path = to === 'dashboard' ? '/admin' : `/admin/${to}`;
+  history.pushState(null, '', sitePath(path));
+}
+function goBack() { navigate('dashboard'); }
 const items = ref<Entry[]>([]);
 interface Member { id: number; name: string; display_name: string; phone_number: string; theme_id: number | null; sort_order: number }
 const members = ref<Member[]>([]);
@@ -226,14 +242,24 @@ const pairingRefresh = window.setInterval(() => {
 function refreshOnReturn() {
   if (!document.hidden) void loadPairing();
 }
+function onPopState() {
+  const base = import.meta.env.BASE_URL;
+  const path = '/' + location.pathname.slice(base.length);
+  view.value = viewFromPath(path);
+}
+watch(view, activeView => {
+  if (activeView === 'location') void loadCurrentPlace();
+}, { immediate: true });
 onMounted(() => {
   void loadPairing();
   void loadFamily();
   document.addEventListener('visibilitychange', refreshOnReturn);
+  window.addEventListener('popstate', onPopState);
 });
 onUnmounted(() => {
   window.clearInterval(pairingRefresh);
   document.removeEventListener('visibilitychange', refreshOnReturn);
+  window.removeEventListener('popstate', onPopState);
 });
 
 async function signOut() {
@@ -501,7 +527,7 @@ async function publish() {
     place.value = '';
     uploadPlace.value = null;
     asZ.value = false;
-    share.value = false;
+    view.value = 'dashboard';
     history.replaceState(null, '', sitePath('/admin'));
     await loadLibrary();
   } catch (failure) {
@@ -515,20 +541,43 @@ async function publish() {
 <template>
   <main class="bookers-admin">
     <header class="admin-header">
-      <a :href="sitePath('/admin')">bookers.</a>
+      <button class="admin-brand" type="button" @click="navigate('dashboard')">bookers.</button>
       <button class="admin-sign-out" type="button" @click="signOut">Sign out</button>
     </header>
-    <template v-if="composingNote">
-      <a class="admin-back" :href="sitePath('/admin')"><ArrowLeft /> Back to admin</a>
-      <h1>Send a special message</h1>
-      <ComposeNote />
+
+    <!-- Dashboard -->
+    <template v-if="view === 'dashboard'">
+      <h1>Hey, {{ account }}!</h1>
+      <p class="admin-subtitle">Family administration</p>
+      <p v-if="status" class="admin-status" role="status">{{ status }}</p>
+      <div class="dash-cards">
+        <button class="dash-card dash-card-primary" type="button" @click="navigate('share')">
+          <Images class="dash-icon" aria-hidden="true" />
+          <strong>Share a memory</strong>
+          <small>Add photos and videos.</small>
+        </button>
+        <button class="dash-card dash-card-secondary" type="button" @click="navigate('note')">
+          <Mail class="dash-icon" aria-hidden="true" />
+          <strong>Send a special delivery</strong>
+          <small>A little something, just for them.</small>
+        </button>
+      </div>
+      <div class="dash-grid">
+        <button class="dash-card-small" type="button" @click="navigate('location')">Update location</button>
+        <button class="dash-card-small" type="button" @click="navigate('manage')">Manage albums</button>
+        <button class="dash-card-small" type="button" @click="navigate('family')">Family profiles</button>
+        <button class="dash-card-small" type="button" @click="navigate('tablets')">Tablet settings</button>
+      </div>
     </template>
-    <template v-else-if="share">
-      <a class="admin-back" :href="sitePath('/admin')"><ArrowLeft /> Back to admin</a>
+
+    <!-- Share a memory -->
+    <template v-else-if="view === 'share'">
+      <button class="admin-back" type="button" @click="goBack"><ArrowLeft /> Back</button>
       <h1>Share a memory</h1>
+      <p class="admin-subtitle">Signed in as {{ account }}</p>
       <form class="share-form" @submit.prevent="publish">
         <fieldset :disabled="saving">
-          <legend>Who should see this?</legend>
+          <legend>Recipient selection</legend>
           <label class="recipient"><span>Everyone</span><input type="checkbox" :checked="everyone"
             @change="recipients = everyone ? [] : members.map(m => m.id)" /></label>
           <label v-for="m in members" :key="m.id" class="recipient"><span>{{ m.display_name || m.name }}</span><input v-model="recipients" type="checkbox" :value="m.id" /></label>
@@ -538,22 +587,22 @@ async function publish() {
           <Video v-else-if="isVideo" />
           <ImagePlus v-else />
           <span class="upload-copy">
-            <strong>{{ checkingPhoto ? 'Checking…' : selected?.name || 'Choose a photo or video' }}</strong>
-            <small>{{ selected ? 'Tap to choose a different one' : 'Photos up to 12 MB · Videos (MP4, MOV, WebM) up to 150 MB' }}</small>
+            <strong>{{ checkingPhoto ? 'Checking…' : selected?.name || 'Add photos or videos' }}</strong>
+            <small>{{ selected ? 'Tap to choose a different one' : 'Photos up to 12 MB · Videos up to 150 MB' }}</small>
           </span>
           <input type="file" aria-label="Choose a photo or video" :accept="[...photoTypes, ...videoTypes].join(',')" :disabled="saving" @change="choosePhoto" />
         </label>
-        <label>Caption <span class="admin-subtle">(optional)</span>
+        <label><strong>Caption</strong> <span class="admin-subtle">(optional)</span>
           <textarea v-model="caption" maxlength="240" rows="2" placeholder="Add a little context…" :disabled="saving" />
         </label>
-        <label>Album <span class="admin-subtle">(optional)</span>
+        <label><strong>Album</strong> <span class="admin-subtle">(optional)</span>
           <select v-model="albumChoice" :disabled="saving">
-            <option value="">No album</option>
+            <option value="">Select or create an album</option>
             <option v-for="name in albumOptions" :key="name" :value="name">{{ name }}</option>
             <option :value="NEW_ALBUM">Add a new album…</option>
           </select>
         </label>
-        <label v-if="albumChoice === NEW_ALBUM">New album name
+        <label v-if="albumChoice === NEW_ALBUM"><strong>New album name</strong>
           <input v-model="newAlbum" required maxlength="100" placeholder="For example, Family adventures" :disabled="saving" />
         </label>
         <PlacePicker v-model:query="place" v-model:place="uploadPlace" v-model:busy="uploadPlaceBusy" :disabled="saving" />
@@ -561,26 +610,25 @@ async function publish() {
         <label class="as-z"><input v-model="asZ" type="checkbox" :disabled="saving" /> Send as Z instead</label>
         <p v-if="error" class="admin-error" role="alert">{{ error }}</p>
         <button class="admin-primary" :disabled="saving || checkingPhoto || uploadPlaceBusy">
-          {{ saving ? isVideo ? 'Uploading video…' : 'Sharing…' : 'Share memory' }} <ArrowRight v-if="!saving" />
+          {{ saving ? isVideo ? 'Uploading video…' : 'Sharing…' : 'Share memory' }}
         </button>
       </form>
     </template>
-    <template v-else>
-      <h1>Family administration</h1>
-      <p class="admin-account">Signed in as {{ account }}</p>
-      <p v-if="status" class="admin-status" role="status">{{ status }}</p>
-      <a class="share-card" :href="sitePath('/admin/share')">
-        <span class="share-icon"><Images /></span>
-        <span class="share-copy"><strong>Share a memory</strong><small>Send a photo to the family.</small></span>
-        <ArrowRight class="share-arrow" />
-      </a>
-      <a class="share-card note-card" :href="sitePath('/admin/note')">
-        <span class="share-icon"><Mail aria-hidden="true" /></span>
-        <span class="share-copy"><strong>Send a special message</strong></span>
-        <ArrowRight class="share-arrow" aria-hidden="true" />
-      </a>
-      <section class="published" aria-labelledby="published-heading">
-        <h2 id="published-heading">Shared memories</h2>
+
+    <!-- Special delivery -->
+    <template v-else-if="view === 'note'">
+      <button class="admin-back" type="button" @click="goBack"><ArrowLeft /> Back</button>
+      <h1>Send a special delivery</h1>
+      <p class="admin-subtitle">A little something, just for them.</p>
+      <ComposeNote />
+    </template>
+
+    <!-- Manage memories -->
+    <template v-else-if="view === 'manage'">
+      <button class="admin-back" type="button" @click="goBack"><ArrowLeft /> Back</button>
+      <h1>Manage memories</h1>
+      <p class="admin-subtitle">Search, organize and delete shared photos and videos.</p>
+      <section class="published">
         <p v-if="libraryError" class="admin-error" role="alert">{{ libraryError }}</p>
         <p v-else-if="!items.length" class="admin-subtle">Your shared photos and videos will appear here.</p>
         <template v-else>
@@ -655,27 +703,54 @@ async function publish() {
           </nav>
         </template>
       </section>
-      <section class="admin-previews" aria-labelledby="family-location-heading">
-        <h2 id="family-location-heading">Family location</h2>
-        <details class="family-location-box" @toggle="($event.target as HTMLDetailsElement).open && loadCurrentPlace()">
-          <summary>Set where we are now</summary>
-          <PlacePicker v-model:query="currentPlaceQuery" v-model:place="currentPlace" v-model:busy="currentPlaceBusy"
-            :disabled="currentPlaceSaving" label="Current city or region" />
-          <div class="place-actions">
-            <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy || !currentPlace" @click="saveCurrentPlace()">Save family location</button>
-            <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy" @click="saveCurrentPlace(true)">Use default</button>
-          </div>
-          <p v-if="currentPlaceStatus" role="status">{{ currentPlaceStatus }}</p>
-        </details>
-      </section>
-      <section class="admin-previews" aria-labelledby="previews-heading">
-        <h2 id="previews-heading">Tablet previews</h2>
+    </template>
+
+    <!-- Family profiles -->
+    <template v-else-if="view === 'family'">
+      <button class="admin-back" type="button" @click="goBack"><ArrowLeft /> Back</button>
+      <h1>Family profiles</h1>
+      <p class="admin-subtitle">Manage family and tablet settings</p>
+      <div v-for="m in members" :key="m.id" class="family-member">
+        <h3>{{ m.name }}</h3>
+        <label>Display name <input :value="m.display_name" type="text" :placeholder="m.name" maxlength="40" @change="(e: Event) => { m.display_name = (e.target as HTMLInputElement).value; saveFamily({ memberId: String(m.id), displayName: m.display_name }); }" /></label>
+        <p class="admin-hint">The greeting on the tablet, e.g. "Good morning, {{ m.display_name || m.name }}!"</p>
+        <label>WhatsApp number <input :value="m.phone_number" type="tel" placeholder="+15551234567" inputmode="tel" maxlength="20" @change="(e: Event) => { m.phone_number = (e.target as HTMLInputElement).value; saveFamily({ memberId: String(m.id), phoneNumber: m.phone_number }); }" /></label>
+        <p class="admin-hint">Photos sent to {{ m.display_name || m.name }}'s phone via Send to Phone.</p>
+      </div>
+      <p v-if="familyStatus" class="admin-status" role="status">{{ familyStatus }}</p>
+    </template>
+
+    <!-- Update location -->
+    <template v-else-if="view === 'location'">
+      <button class="admin-back" type="button" @click="goBack"><ArrowLeft /> Back</button>
+      <h1>Update location</h1>
+      <p class="admin-subtitle">Set the family's current location for the travel map.</p>
+      <div class="family-location-box">
+        <PlacePicker v-model:query="currentPlaceQuery" v-model:place="currentPlace" v-model:busy="currentPlaceBusy"
+          :disabled="currentPlaceSaving" label="Current city or region" />
+        <div class="place-actions">
+          <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy || !currentPlace" @click="saveCurrentPlace()">Save family location</button>
+          <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy" @click="saveCurrentPlace(true)">Use default</button>
+        </div>
+        <p v-if="currentPlaceStatus" role="status">{{ currentPlaceStatus }}</p>
+      </div>
+    </template>
+
+    <!-- Tablet settings -->
+    <template v-else-if="view === 'tablets'">
+      <button class="admin-back" type="button" @click="goBack"><ArrowLeft /> Back</button>
+      <h1>Tablet settings</h1>
+      <p class="admin-subtitle">Pair, preview and manage tablets.</p>
+
+      <section class="admin-section">
+        <h2>Tablet previews</h2>
         <div class="preview-links">
           <a v-for="m in members" :key="m.id" :href="sitePath(`/?memberId=${m.id}`)" target="_blank" rel="noopener" :aria-label="`Preview ${m.display_name || m.name}`"><Tablet /><span>{{ m.display_name || m.name }}</span><ArrowRight /></a>
         </div>
       </section>
-      <section class="admin-previews" aria-labelledby="pairing-heading">
-        <h2 id="pairing-heading">Pair a tablet</h2>
+
+      <section class="admin-section">
+        <h2>Pairing</h2>
         <div v-if="paired.some(m => !m.paired)" class="preview-links">
           <button v-for="m in paired.filter(m => !m.paired)" :key="m.id" type="button" :disabled="pairing" @click="makePairCode(m)">Pair {{ m.displayName || m.name }}</button>
         </div>
@@ -690,19 +765,8 @@ async function publish() {
           <p>Enter this on the tablet within 15 minutes.</p>
         </div>
       </section>
-
-      <section class="admin-previews family-section" aria-labelledby="family-heading">
-        <h2 id="family-heading">Family</h2>
-        <div v-for="m in members" :key="m.id" class="family-member">
-          <h3>{{ m.name }}</h3>
-          <label>Display name <input :value="m.display_name" type="text" :placeholder="m.name" maxlength="40" @change="(e: Event) => { m.display_name = (e.target as HTMLInputElement).value; saveFamily({ memberId: String(m.id), displayName: m.display_name }); }" /></label>
-          <p class="admin-hint">The greeting on the tablet, e.g. "Good morning, {{ m.display_name || m.name }}!"</p>
-          <label>WhatsApp number <input :value="m.phone_number" type="tel" placeholder="+15551234567" inputmode="tel" maxlength="20" @change="(e: Event) => { m.phone_number = (e.target as HTMLInputElement).value; saveFamily({ memberId: String(m.id), phoneNumber: m.phone_number }); }" /></label>
-          <p class="admin-hint">Photos sent to {{ m.display_name || m.name }}'s phone via Send to Phone.</p>
-        </div>
-        <p v-if="familyStatus" class="admin-status" role="status">{{ familyStatus }}</p>
-      </section>
     </template>
+
     <p v-if="pairError" class="admin-error" role="alert">{{ pairError }}</p>
   </main>
 </template>

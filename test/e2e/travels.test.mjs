@@ -76,7 +76,7 @@ describe('world travel map and saved places', { skip: !chromePath && 'Chrome not
     });
     assert.equal(deny.status, 403);
     assert.deepEqual(queries, []);
-    await admin.goto(`${app.url}/admin`, 'Older Cape Town memory');
+    await admin.goto(`${app.url}/admin/manage`, 'Older Cape Town memory');
     await admin.click('Edit location for Older Cape Town memory');
     await admin.click('Find on map');
     await admin.click('Cape Town, South Africa');
@@ -127,5 +127,21 @@ describe('world travel map and saved places', { skip: !chromePath && 'Chrome not
     await waitFor(() => v.ev('document.querySelectorAll(".world-map-pin").length === 2'), { message: 'the shared Texas pin and Lisbon current location' });
     assert.equal(await v.ev('Boolean(document.querySelector(".world-map-pin[title=\'Cape Town\']"))'), false);
     assert(await v.ev('document.documentElement.scrollWidth === innerWidth'));
+  });
+
+  it('reloads the saved family location when returning through browser history', async () => {
+    await admin.goto(`${app.url}/admin`, 'Family administration');
+    await admin.click('Update location');
+    await admin.waitForText('Lisbon, Portugal');
+    await admin.ev('history.back()');
+    await admin.waitForText('Family administration');
+
+    const change = await travelPost('/api/admin/travel/current', { placeId: null });
+    assert.equal(change.status, 200);
+    await admin.ev('history.forward()');
+    await admin.waitForText('Set the family\'s current location');
+    await waitFor(() => admin.ev(
+      'document.querySelector(\'input[placeholder="City or region"]\')?.value === ""',
+    ), { message: 'the cleared location from the server' });
   });
 });

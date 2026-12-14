@@ -67,13 +67,14 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
   const find = async caption => (await listAdmin(app, cookie)).find(item => item.caption === caption);
 
   it('gives photos shared before thumbnails existed a thumbnail automatically', async () => {
-    await admin.goto(`${app.url}/admin`, 'Christmas Fun!');
+    await admin.goto(`${app.url}/admin/manage`, 'Manage memories');
+    await admin.waitForText('Christmas Fun!');
     await waitFor(async () => (await listAdmin(app, cookie))[0].has_thumb === 1, { message: 'the old photo to get a thumbnail' });
   });
 
   it('offers existing albums plus "Add a new album…" in a dropdown', async () => {
     await admin.goto(`${app.url}/admin/share`, 'Share a memory');
-    await expectOptions(['No album', 'Old album', 'Add a new album…']);
+    await expectOptions(['Select or create an album', 'Old album', 'Add a new album…']);
   });
 
   it('only shows the name box when adding a new album, and requires a name', async () => {
@@ -93,7 +94,7 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
 
   it('lists the new album once, most recent first', async () => {
     await admin.goto(`${app.url}/admin/share`, 'Share a memory');
-    await expectOptions(['No album', 'Pool days', 'Old album', 'Add a new album…']);
+    await expectOptions(['Select or create an album', 'Pool days', 'Old album', 'Add a new album…']);
   });
 
   it('shares a video into an existing album with a poster frame', { skip: skipVideo }, async () => {
@@ -129,7 +130,7 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
   });
 
   it('marks videos in the library list', { skip: skipVideo }, async () => {
-    await admin.goto(`${app.url}/admin`, 'Shared memories');
+    await admin.goto(`${app.url}/admin/manage`, 'Manage memories');
     await admin.waitForText('Splash video');
     assert.match(await admin.text(), /Video · /);
   });

@@ -29,6 +29,7 @@ describe('pairing a tablet from the admin page', { skip: !chromePath && 'Chrome 
     await admin.fill('Setup code', app.setupCode);
     await admin.fill('Create a password', PASSWORD);
     await admin.click('Create account');
+    await admin.click('Tablet settings');
     await admin.waitForText('Pair Granny V');
     assert.ok(await admin.hasButton('Pair Granny C'));
   });

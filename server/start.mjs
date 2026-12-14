@@ -79,7 +79,7 @@ async function serve(req, res) {
   if (!['GET', 'HEAD'].includes(req.method)) return notFound(res);
   const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
   const asset = pathname === '/mailbox-worker.js' || /^(?:\/assets\/[\w.-]+|\/photos\/[\w.-]+)$/.test(pathname);
-  const page = ['/', '/admin', '/admin/share', '/admin/note', '/pair'].includes(pathname);
+  const page = pathname === '/' || pathname === '/pair' || pathname.startsWith('/admin');
   if (!asset && !page) return notFound(res);
   const filename = asset ? pathname.slice(1) : 'index.html';
   const type = contentTypes[extname(filename)];
