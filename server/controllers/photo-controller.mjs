@@ -38,6 +38,7 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
       return json(res, 201, { id });
     } catch (error) {
       req.resume();
+      console.error('[video-upload] failed:', error.message, error.code);
       if (error.code === 'ERR_SQLITE_ERROR') return json(res, 400, { error: 'One or more recipients are invalid.' });
       if (error.status) return json(res, error.status, { error: error.message });
       throw error;
@@ -163,18 +164,26 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
       form = await new Request('http://localhost/upload', {
         method: 'POST', body: Buffer.concat(chunks), headers: { 'Content-Type': req.headers['content-type'] },
       }).formData();
-    } catch {
+    } catch (parseErr) {
+      console.error('[photo-upload] formData parse failed:', parseErr.message);
       return json(res, 400, { error: 'Could not read the upload.' });
     }
     const file = form.get('photo');
     if (!(file instanceof File) || file.size === 0 || file.size > maxPhotoBytes) {
+      console.error('[photo-upload] bad file:', file instanceof File ? `size=${file.size}` : typeof file);
       return json(res, 400, { error: 'Choose a photo under 12 MB.' });
     }
     const bytes = Buffer.from(await file.arrayBuffer());
     const mime = photoMime(bytes);
-    if (!mime || file.type !== mime) return json(res, 415, { error: 'Choose a JPEG, PNG, or WebP photo.' });
+    if (!mime || file.type !== mime) {
+      console.error('[photo-upload] mime mismatch: detected=%s, sent=%s', mime, file.type);
+      return json(res, 415, { error: 'Choose a JPEG, PNG, or WebP photo.' });
+    }
     const recipientIds = form.getAll('recipient').map(Number).filter(n => n > 0);
-    if (!recipientIds.length) return json(res, 400, { error: 'Choose who should receive the photo.' });
+    if (!recipientIds.length) {
+      console.error('[photo-upload] no recipients. form keys:', [...form.keys()]);
+      return json(res, 400, { error: 'Choose who should receive the photo.' });
+    }
     const placeId = text(form, 'placeId', 48);
     const place = travelRepo.getPlace(placeId);
     if (placeId && !place) return json(res, 400, { error: 'Choose a saved location before sharing.' });
@@ -191,6 +200,7 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
         thumb: thumb && isJpeg(thumb) ? thumb : null, placeId: place?.id ?? null, recipientIds,
       });
     } catch (err) {
+      console.error('[photo-upload] insert failed:', err.message, err.code);
       if (err.code === 'ERR_SQLITE_ERROR') return json(res, 400, { error: 'One or more recipients are invalid.' });
       throw err;
     }

@@ -175,17 +175,24 @@ export function createMailboxController(mailboxRepo, json, notify = async () => 
         } else {
           const id = Number(audience);
           if (!id || !members.some(m => m.id === id)) {
+            console.error('[mailbox] bad audience:', audience, 'members:', members.map(m => m.id));
             return json(res, 400, { error: 'Choose a recipient and add a message or attachment.' });
           }
           recipientIds = [id];
         }
         if (!message && !files.length) {
+          console.error('[mailbox] empty: no message and no files');
           return json(res, 400, { error: 'Choose a recipient and add a message or attachment.' });
         }
         if (message.length > 500) {
           return json(res, 400, { error: 'Keep the message under 500 characters.' });
         }
-        mailboxRepo.insertNote({ sender: input.sender === 'Z' ? 'Z' : session.subject, subject, message, recipientIds, files });
+        try {
+          mailboxRepo.insertNote({ sender: input.sender === 'Z' ? 'Z' : session.subject, subject, message, recipientIds, files });
+        } catch (err) {
+          console.error('[mailbox] insertNote failed:', err.message, err.code);
+          throw err;
+        }
         saved = files.length > 0;
         void notify(recipientIds.map(String)).catch(() => {});
         return json(res, 201, {});
