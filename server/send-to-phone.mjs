@@ -124,9 +124,15 @@ export function phoneDelivery(config = {}) {
       }
       return json(res, 200, { status: 'accepted' });
     } catch (error) {
+      const rejection = /^(WhatsApp|YCloud) (\/(?:media|messages))(?:\/\S+)? returned HTTP (\d{3})/.exec(error.message);
+      if (rejection) {
+        const [, provider, endpoint, status] = rejection;
+        const code = error.whatsAppCode || /, Meta code (\d+)\.$/.exec(error.message)?.[1];
+        const codeDetail = /^\d+$/.test(code ?? '') ? `, WhatsApp code ${code}` : '';
+        console.warn(`Send to Phone rejected by ${provider} ${endpoint}: HTTP ${status}${codeDetail}`);
+      }
       if (photoAccepted) return json(res, 200, { status: 'photo-accepted-alert-unconfirmed' });
-      const rejected = /^(?:WhatsApp|YCloud) \/(?:media|messages).* returned HTTP \d+/.test(error.message);
-      return json(res, 502, { error: rejected
+      return json(res, 502, { error: rejection
         ? "WhatsApp couldn't accept this send. Ask your family to check the delivery setup."
         : "We couldn't confirm the send. Check WhatsApp before trying again." });
     } finally {
