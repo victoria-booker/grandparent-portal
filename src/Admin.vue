@@ -30,7 +30,7 @@ const videoTypes = ['video/mp4', 'video/quicktime', 'video/webm'];
 const maxPhotoMb = 12;
 const maxVideoMb = 150;
 const NEW_ALBUM = '__new__';
-type AdminView = 'dashboard' | 'share' | 'note' | 'manage' | 'family' | 'location' | 'tablets' | 'call';
+type AdminView = 'dashboard' | 'share' | 'note' | 'manage' | 'family' | 'location' | 'tablets';
 function viewFromPath(path: string): AdminView {
   if (path.startsWith('/admin/share')) return 'share';
   if (path.startsWith('/admin/note')) return 'note';
@@ -38,7 +38,6 @@ function viewFromPath(path: string): AdminView {
   if (path.startsWith('/admin/family')) return 'family';
   if (path.startsWith('/admin/location')) return 'location';
   if (path.startsWith('/admin/tablets')) return 'tablets';
-  if (path.startsWith('/admin/call')) return 'call';
   return 'dashboard';
 }
 const view = ref<AdminView>(viewFromPath(pagePath));
