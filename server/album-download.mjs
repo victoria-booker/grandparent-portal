@@ -30,12 +30,12 @@ async function readForm(req) {
   return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
 }
 
-export async function albumEntries(db, items, profile, mediaDir) {
-  const recipient = profile === 'v' ? 'granny_v' : 'granny_c';
-  const photo = db.prepare(`SELECT id, mime, caption AS name, kind FROM photos WHERE id = ? AND ${recipient} = 1`);
+export async function albumEntries(db, items, memberId, mediaDir) {
+  const photo = db.prepare(`SELECT p.id, p.mime, p.caption AS name, p.kind FROM photos p
+    JOIN photo_recipients pr ON pr.photo_id = p.id WHERE p.id = ? AND pr.member_id = ?`);
   const attached = db.prepare(`
     SELECT a.id, a.mime, a.name, a.file_path FROM mailbox_attachments a
-    JOIN mailbox_notes n ON n.id = a.note_id WHERE a.id = ? AND n.${recipient} = 1
+    JOIN note_recipients nr ON nr.note_id = a.note_id WHERE a.id = ? AND nr.member_id = ?
   `);
   const entries = [];
 
@@ -44,10 +44,10 @@ export async function albumEntries(db, items, profile, mediaDir) {
     const attachment = /^\/api\/mailbox\/attachments\/(\d+)(?:\?|$)/.exec(item);
     let entry;
     if (memory) {
-      const row = photo.get(memory[1]);
+      const row = photo.get(memory[1], memberId);
       if (row) entry = { ...row, table: 'photos', path: row.kind === 'video' ? join(mediaDir, row.id) : null };
     } else if (attachment) {
-      const row = attached.get(attachment[1]);
+      const row = attached.get(attachment[1], memberId);
       if (row) entry = {
         ...row, name: row.name.replace(/\.[^.]+$/, ''), table: 'mailbox_attachments',
         path: row.file_path ? join(mediaDir, 'mailbox', row.file_path) : null,
@@ -71,11 +71,11 @@ export async function albumDownload(db, req, res, session, mediaDir) {
   }
   const form = await readForm(req);
   if (!form) return json(res, 413, { error: 'Choose fewer items to download at once.' });
-  const profile = form.get('granny');
-  if (!['v', 'c'].includes(profile) || (session.role === 'tablet' && session.subject !== profile)) {
+  const memberId = session.role === 'tablet' ? Number(session.subject) : Number(form.get('memberId'));
+  if (!memberId || (session.role === 'tablet' && memberId !== Number(session.subject))) {
     return json(res, 403, { error: 'This tablet cannot download that album.' });
   }
-  const entries = await albumEntries(db, form.getAll('item'), profile, mediaDir);
+  const entries = await albumEntries(db, form.getAll('item'), memberId, mediaDir);
   if (!entries?.length) return json(res, 404, { error: 'One or more memories are unavailable. Refresh the album and try again.' });
 
   const name = filenameStem(form.get('album'), 'Family Album');

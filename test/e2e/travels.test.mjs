@@ -4,7 +4,8 @@ import { setTimeout } from 'node:timers/promises';
 import { after, before, describe, it } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { chromePath, launchBrowser, viewports, waitFor } from '../helpers/browser.mjs';
-import { adminHeaders, createOldSchemaDatabase, feed, pairTablet, signInAdmin, startApp } from '../helpers/server.mjs';
+import { openDatabase } from '../../server/db/schema.mjs';
+import { adminHeaders, feed, pairTablet, signInAdmin, startApp } from '../helpers/server.mjs';
 
 const publicCities = {
   Texas: [{ name: 'Texas', display_name: 'Texas, United States', lat: '31.48', lon: '-99.33', addresstype: 'state', osm_type: 'relation', osm_id: 114690 }],
@@ -38,15 +39,18 @@ describe('world travel map and saved places', { skip: !chromePath && 'Chrome not
     process.env.BOOKERS_MAP_TILES = `http://127.0.0.1:${provider.address().port}/tiles/{z}/{x}/{y}.png`;
     app = await startApp({
       prepare: path => {
-        createOldSchemaDatabase(path, [{ id: oldId, caption: 'Older Cape Town memory', created: '2026-12-01T00:00:00Z' }]);
-        const db = new DatabaseSync(path);
-        db.prepare('UPDATE photos SET location = ?, granny_v = 0 WHERE id = ?').run('Cape Town', oldId);
+        const db = openDatabase(path);
+        db.prepare(`INSERT INTO photos (id, mime, bytes, caption, sender, album, location, orientation, created, kind)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+          oldId, 'image/jpeg', Buffer.alloc(100), 'Older Cape Town memory', 'Victoria', '', 'Cape Town', 'landscape', '2026-12-01T00:00:00Z', 'photo');
+        db.prepare('INSERT INTO photo_recipients (photo_id, member_id) VALUES (?, ?)').run(oldId, 1);
+        db.prepare('INSERT INTO photo_recipients (photo_id, member_id) VALUES (?, ?)').run(oldId, 2);
         db.close();
       },
     });
     adminCookie = await signInAdmin(app);
-    const c = await pairTablet(app, adminCookie, 'c');
-    const v = await pairTablet(app, adminCookie, 'v');
+    const c = await pairTablet(app, adminCookie, 2);
+    const v = await pairTablet(app, adminCookie, 1);
     viewerC = { cookie: c };
     viewerV = { cookie: v };
     browser = await launchBrowser();

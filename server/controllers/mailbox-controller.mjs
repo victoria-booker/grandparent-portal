@@ -84,8 +84,7 @@ export function createMailboxController(mailboxRepo, json, notify = async () => 
 
     if ((url.pathname === '/api/mailbox' && req.method === 'GET') ||
         (attachment && ['GET', 'HEAD'].includes(req.method))) {
-      const id = memberId ?? Number(url.searchParams.get('memberId') ?? mailboxRepo.listMembers().find(member =>
-        member.name.toLowerCase() === 'granny ' + url.searchParams.get('granny'))?.id);
+      const id = memberId ?? Number(url.searchParams.get('memberId'));
       if (!id) return json(res, 400, { error: 'Choose a family member.' });
       if (memberId && id !== memberId) return json(res, 403, { error: 'This account cannot open that mailbox.' });
 
@@ -174,9 +173,7 @@ export function createMailboxController(mailboxRepo, json, notify = async () => 
         if (audience === 'all' || audience === 'both') {
           recipientIds = members.map(m => m.id);
         } else {
-          const id = Number(['v', 'c'].includes(audience)
-            ? members.find(member => member.name.toLowerCase() === 'granny ' + audience)?.id
-            : audience);
+          const id = Number(audience);
           if (!id || !members.some(m => m.id === id)) {
             return json(res, 400, { error: 'Choose a recipient and add a message or attachment.' });
           }

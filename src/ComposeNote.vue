@@ -1,9 +1,18 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { mailboxRequest } from './mailboxApi';
 
+interface Member { id: number; name: string; display_name: string | null }
+const members = ref<Member[]>([]);
 const asZ = ref(true);
 const recipient = ref('both');
+
+onMounted(async () => {
+  try {
+    const data = await mailboxRequest<{ members: Member[] }>('/api/admin/settings');
+    members.value = data.members ?? [];
+  } catch {}
+});
 const message = ref('');
 const subject = ref('');
 const sending = ref(false);
@@ -63,9 +72,8 @@ async function sendNote() {
       <label>
         To
         <select v-model="recipient">
-          <option value="both">Both Grannies</option>
-          <option value="v">Granny V</option>
-          <option value="c">Granny C</option>
+          <option value="both">Everyone</option>
+          <option v-for="m in members" :key="m.id" :value="String(m.id)">{{ m.display_name || m.name }}</option>
         </select>
       </label>
       <label class="as-z"><input v-model="asZ" type="checkbox" /> Send as Z</label>

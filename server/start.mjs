@@ -46,7 +46,7 @@ const travelRepo = createTravelRepository(db);
 // --- Controllers ---
 const cookiePath = base ? base + '/' : '/';
 const sessionCtrl = createSessionController(sessionRepo, { https, cookiePath });
-const photoCtrl = createPhotoController(photoRepo, travelRepo, json);
+const photoCtrl = createPhotoController(photoRepo, travelRepo, settingsRepo, json);
 const settingsCtrl = createSettingsController(settingsRepo, json);
 const mailboxPush = createMailboxPush(mailboxPushRepo);
 const mailboxPushCtrl = createMailboxPushController(mailboxPushRepo, mailboxPush, json);

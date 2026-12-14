@@ -14,9 +14,9 @@ describe('Idle picture frame', () => {
   before(async () => {
     app = await startApp();
     const adminCookie = await signInAdmin(app, app.code);
-    const tabletCookie = await pairTablet(app, adminCookie, 'v');
-    await uploadPhoto(app, adminCookie, { caption: 'Pool party', album: 'Fun', location: 'Hua Hin', recipients: ['v'] });
-    await uploadPhoto(app, adminCookie, { caption: 'Sunset view', album: 'Fun', location: 'Bangkok', recipients: ['v'] });
+    const tabletCookie = await pairTablet(app, adminCookie, 1);
+    await uploadPhoto(app, adminCookie, { caption: 'Pool party', album: 'Fun', location: 'Hua Hin', recipients: [1] });
+    await uploadPhoto(app, adminCookie, { caption: 'Sunset view', album: 'Fun', location: 'Bangkok', recipients: [1] });
     chrome = await launchBrowser();
     tablet = await chrome.newPage({ cookie: tabletCookie, url: app.url + '/' });
     await tablet.waitForText('Life by the Bookers', 15000);

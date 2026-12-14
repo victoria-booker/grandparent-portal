@@ -5,7 +5,6 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { adminInvite, openDatabase } from '../../server/access.mjs';
 
 const root = new URL('../../', import.meta.url).pathname;
@@ -23,18 +22,7 @@ function freePort() {
   });
 }
 
-/** Creates a database in the shape it had before videos and thumbnails existed. */
-export function createOldSchemaDatabase(path, rows = []) {
-  const db = new DatabaseSync(path);
-  db.exec(`CREATE TABLE photos (id TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL, caption TEXT NOT NULL,
-    sender TEXT NOT NULL, album TEXT NOT NULL, location TEXT NOT NULL, orientation TEXT NOT NULL, created TEXT NOT NULL,
-    granny_v INTEGER NOT NULL, granny_c INTEGER NOT NULL, CHECK (granny_v = 1 OR granny_c = 1))`);
-  for (const row of rows) {
-    db.prepare('INSERT INTO photos VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(
-      row.id, 'image/jpeg', row.bytes ?? fakeJpeg(200), row.caption, 'Victoria', row.album ?? '', '', 'landscape', row.created, 1, 1);
-  }
-  db.close();
-}
+/** Creates a database in the old flat-column shape (before photo_recipients). */
 
 export async function startApp({ prepare } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'bookers-test-'));
@@ -91,9 +79,9 @@ export async function signInAdmin(app) {
   return cookieOf(response);
 }
 
-/** Pairs a tablet for profile 'v' or 'c' the same way the admin page does. */
-export async function pairTablet(app, adminCookie, profile) {
-  const { code } = await (await post(app, '/api/session/pair-code', { profile }, adminCookie)).json();
+/** Pairs a tablet for the given memberId (1 or 2) the same way the admin page does. */
+export async function pairTablet(app, adminCookie, memberId) {
+  const { code } = await (await post(app, '/api/session/pair-code', { memberId }, adminCookie)).json();
   const response = await post(app, '/api/session/pair', { code });
   if (!response.ok) throw new Error('Pairing failed: ' + await response.text());
   return cookieOf(response);
@@ -101,7 +89,7 @@ export async function pairTablet(app, adminCookie, profile) {
 
 export const adminHeaders = cookie => ({ cookie, 'x-bookers-upload': '1' });
 
-export async function uploadPhoto(app, cookie, { caption = 'A photo', album = '', location = '', recipients = ['v', 'c'], thumb, bytes = fakeJpeg() } = {}) {
+export async function uploadPhoto(app, cookie, { caption = 'A photo', album = '', location = '', recipients = [1, 2], thumb, bytes = fakeJpeg() } = {}) {
   const form = new FormData();
   form.set('photo', new File([bytes], 'photo.jpg', { type: 'image/jpeg' }));
   if (thumb) form.set('thumb', new File([thumb], 'thumb.jpg', { type: 'image/jpeg' }));
@@ -114,7 +102,7 @@ export async function uploadPhoto(app, cookie, { caption = 'A photo', album = ''
   return { response, id: response.status === 201 ? (await response.json()).id : undefined };
 }
 
-export async function uploadVideo(app, cookie, { caption = 'A video', album = '', recipients = ['v', 'c'], bytes = fakeMp4(), thumb } = {}) {
+export async function uploadVideo(app, cookie, { caption = 'A video', album = '', recipients = [1, 2], bytes = fakeMp4(), thumb } = {}) {
   const query = new URLSearchParams({ caption, album, location: '', orientation: 'landscape' });
   recipients.forEach(recipient => query.append('recipient', recipient));
   const response = await fetch(`${app.url}/api/admin/videos?${query}`, { method: 'POST', headers: adminHeaders(cookie), body: bytes });
@@ -126,5 +114,5 @@ export async function uploadVideo(app, cookie, { caption = 'A video', album = ''
 }
 
 export const listAdmin = async (app, cookie) => (await fetch(app.url + '/api/admin/photos', { headers: adminHeaders(cookie) })).json();
-export const feed = async (app, cookie, profile) => (await fetch(`${app.url}/api/photos?granny=${profile}`, { headers: { cookie } })).json();
+export const feed = async (app, cookie, memberId) => (await fetch(`${app.url}/api/photos?memberId=${memberId}`, { headers: { cookie } })).json();
 export { mkdirSync };

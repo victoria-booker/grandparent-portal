@@ -18,7 +18,7 @@ test('push is scoped to active paired recipients and sends a signed request with
     method, headers: { cookie: 'bookers_session=' + token, 'x-bookers-action': '1' },
   });
   const token = 'a'.repeat(64);
-  const granny = { role: 'tablet', subject: 'v' };
+  const granny = { role: 'tablet', subject: '1' };
   const endpoint = 'https://fcm.googleapis.com/fcm/send/example';
   const auth = await handlePush(request('GET', token), null, granny);
   const rawKey = Buffer.from(auth.data.publicKey, 'base64url');
@@ -31,12 +31,12 @@ test('push is scoped to active paired recipients and sends a signed request with
   assert.equal((await handlePush(request('POST', token, { endpoint }), null, { role: 'admin' })).status, 403);
   assert.equal((await handlePush(request('POST', token, { endpoint }), null, granny)).status, 200);
   db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run(
-    createHash('sha256').update(token).digest('hex'), 'tablet', 'v', Date.now() + 60_000,
+    createHash('sha256').update(token).digest('hex'), 'tablet', '1', Date.now() + 60_000,
   );
   const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 201 }));
-  await push.notify(['c']);
+  await push.notify(['2']);
   assert.equal(fetch.mock.callCount(), 0);
-  await push.notify(['v']);
+  await push.notify(['1']);
   assert.equal(fetch.mock.callCount(), 1);
   const [url, options] = fetch.mock.calls[0].arguments;
   assert.equal(url.href, endpoint);
@@ -49,6 +49,6 @@ test('push is scoped to active paired recipients and sends a signed request with
     key: publicKey, dsaEncoding: 'ieee-p1363',
   }, Buffer.from(signature, 'base64url')));
   db.exec('DELETE FROM sessions');
-  await push.notify(['v']);
+  await push.notify(['1']);
   assert.equal(fetch.mock.callCount(), 1);
 });

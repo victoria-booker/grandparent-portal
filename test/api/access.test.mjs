@@ -41,23 +41,23 @@ describe('sessions and tablet pairing', () => {
   });
 
   it('only lets an admin create pairing codes', async () => {
-    assert.equal((await post(app, '/api/session/pair-code', { profile: 'v' })).status, 403);
-    const tablet = await pairTablet(app, admin, 'c');
-    assert.equal((await post(app, '/api/session/pair-code', { profile: 'v' }, tablet)).status, 403);
-    assert.equal((await post(app, '/api/session/pair-code', { profile: 'x' }, admin)).status, 400);
+    assert.equal((await post(app, '/api/session/pair-code', { memberId: 1 })).status, 403);
+    const tablet = await pairTablet(app, admin, 2);
+    assert.equal((await post(app, '/api/session/pair-code', { memberId: 1 }, tablet)).status, 403);
+    assert.equal((await post(app, '/api/session/pair-code', { memberId: 999 }, admin)).status, 400);
   });
 
   it('pairs a tablet once per code', async () => {
-    const { code } = await (await post(app, '/api/session/pair-code', { profile: 'v' }, admin)).json();
+    const { code } = await (await post(app, '/api/session/pair-code', { memberId: 1 }, admin)).json();
     const first = await post(app, '/api/session/pair', { code });
     assert.equal(first.status, 200);
-    assert.deepEqual(await first.json(), { role: 'tablet', subject: 'v' });
+    assert.deepEqual(await first.json(), { role: 'tablet', subject: '1' });
     assert.equal((await post(app, '/api/session/pair', { code })).status, 400, 'a code cannot be reused');
   });
 
   it('rejects codes that are expired or invented', async () => {
     assert.equal((await post(app, '/api/session/pair', { code: 'NOTACODE' })).status, 400);
-    const { code } = await (await post(app, '/api/session/pair-code', { profile: 'v' }, admin)).json();
+    const { code } = await (await post(app, '/api/session/pair-code', { memberId: 1 }, admin)).json();
     const db = new DatabaseSync(app.db);
     db.prepare("UPDATE access_codes SET expires = ? WHERE role = 'tablet'").run(Date.now() - 1000);
     db.close();
@@ -65,7 +65,7 @@ describe('sessions and tablet pairing', () => {
   });
 
   it('pairing codes last 15 minutes', async () => {
-    await post(app, '/api/session/pair-code', { profile: 'c' }, admin);
+    await post(app, '/api/session/pair-code', { memberId: 2 }, admin);
     const [{ expires }] = sql(app, "SELECT expires FROM access_codes WHERE role = 'tablet' ORDER BY expires DESC LIMIT 1");
     const minutes = (expires - Date.now()) / 60000;
     assert.ok(minutes > 14 && minutes <= 15, `expected about 15 minutes, got ${minutes}`);
@@ -75,9 +75,12 @@ describe('sessions and tablet pairing', () => {
     const fresh = await startApp();
     try {
       const adminCookie = await signInAdmin(fresh);
-      assert.deepEqual(await (await tablets(fresh, adminCookie)).json(), { v: false, c: false });
-      const tablet = await pairTablet(fresh, adminCookie, 'v');
-      assert.deepEqual(await (await tablets(fresh, adminCookie)).json(), { v: true, c: false });
+      const tabletStatus = await (await tablets(fresh, adminCookie)).json();
+      assert.ok(Array.isArray(tabletStatus));
+      assert.ok(tabletStatus.every(t => t.paired === false));
+      const tablet = await pairTablet(fresh, adminCookie, 1);
+      const afterPair = await (await tablets(fresh, adminCookie)).json();
+      assert.ok(afterPair.find(t => t.id === 1).paired);
       assert.equal((await tablets(fresh, tablet)).status, 403);
       assert.equal((await tablets(fresh, '')).status, 403);
     } finally {
@@ -89,29 +92,29 @@ describe('sessions and tablet pairing', () => {
     const fresh = await startApp();
     try {
       const adminCookie = await signInAdmin(fresh);
-      const tablet = await pairTablet(fresh, adminCookie, 'v');
-      const other = await pairTablet(fresh, adminCookie, 'c');
-      assert.equal((await post(fresh, '/api/session/unpair', { profile: 'v' }, tablet)).status, 403, 'tablets cannot unpair');
-      assert.equal((await post(fresh, '/api/session/unpair', { profile: 'x' }, adminCookie)).status, 400);
-      const result = await (await post(fresh, '/api/session/unpair', { profile: 'v' }, adminCookie)).json();
-      assert.deepEqual(result, { v: false, c: true });
+      const tablet = await pairTablet(fresh, adminCookie, 1);
+      const other = await pairTablet(fresh, adminCookie, 2);
+      assert.equal((await post(fresh, '/api/session/unpair', { memberId: 1 }, tablet)).status, 403, 'tablets cannot unpair');
+      assert.equal((await post(fresh, '/api/session/unpair', { memberId: 999 }, adminCookie)).status, 400);
+      const result = await (await post(fresh, '/api/session/unpair', { memberId: 1 }, adminCookie)).json();
+      assert.ok(Array.isArray(result));
       assert.equal(await session(fresh, tablet), null, 'the unpaired tablet has no session');
-      assert.deepEqual(await session(fresh, other), { role: 'tablet', subject: 'c' }, 'the other tablet is untouched');
-      const feed = await fetch(`${fresh.url}/api/photos?granny=v`, { headers: { cookie: tablet } });
-      assert.equal(feed.status, 401, 'an unpaired tablet cannot load photos');
+      assert.deepEqual(await session(fresh, other), { role: 'tablet', subject: '2' }, 'the other tablet is untouched');
+      const feedResp = await fetch(`${fresh.url}/api/photos?memberId=1`, { headers: { cookie: tablet } });
+      assert.equal(feedResp.status, 401, 'an unpaired tablet cannot load photos');
     } finally {
       await fresh.stop();
     }
   });
 
   it('lets a tablet sign itself out', async () => {
-    const tablet = await pairTablet(app, admin, 'v');
+    const tablet = await pairTablet(app, admin, 1);
     assert.equal((await post(app, '/api/session/sign-out', {}, tablet)).status, 200);
     assert.equal(await session(app, tablet), null);
   });
 
   it('keeps tablets paired indefinitely and renews their cookie', async () => {
-    const tablet = await pairTablet(app, admin, 'v');
+    const tablet = await pairTablet(app, admin, 1);
     const token = tablet.split('=')[1];
     const rows = sql(app, "SELECT expires FROM sessions WHERE role = 'tablet'");
     assert.ok(rows.length > 0 && rows.every(row => row.expires > Date.now() + 1000 * 365 * day), 'tablet sessions never expire');

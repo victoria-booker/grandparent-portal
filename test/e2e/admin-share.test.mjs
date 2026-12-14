@@ -4,8 +4,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { chromePath, launchBrowser, sleep, viewports, waitFor } from '../helpers/browser.mjs';
-import { createOldSchemaDatabase, listAdmin, pairTablet, signInAdmin, startApp } from '../helpers/server.mjs';
+import { listAdmin, pairTablet, signInAdmin, startApp } from '../helpers/server.mjs';
+import { openDatabase } from '../../server/db/schema.mjs';
 
 const photos = name => new URL(`../../public/photos/${name}`, import.meta.url).pathname;
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
@@ -16,10 +18,16 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
   let app, browser, admin, cookie, clips;
   before(async () => {
     app = await startApp({
-      prepare: path => createOldSchemaDatabase(path, [{
-        id: '11111111-1111-1111-1111-111111111111', caption: 'Christmas Fun!', album: 'Old album',
-        created: '2026-12-01T00:00:00Z', bytes: readFileSync(photos('dinner.jpg')),
-      }]),
+      prepare: path => {
+        const db = openDatabase(path);
+        db.prepare(`INSERT INTO photos (id, mime, bytes, caption, sender, album, location, orientation, created, kind)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+          '11111111-1111-1111-1111-111111111111', 'image/jpeg', readFileSync(photos('dinner.jpg')),
+          'Christmas Fun!', 'Victoria', 'Old album', '', 'landscape', '2026-12-01T00:00:00Z', 'photo');
+        db.prepare('INSERT INTO photo_recipients (photo_id, member_id) VALUES (?, ?)').run('11111111-1111-1111-1111-111111111111', 1);
+        db.prepare('INSERT INTO photo_recipients (photo_id, member_id) VALUES (?, ?)').run('11111111-1111-1111-1111-111111111111', 2);
+        db.close();
+      },
     });
     cookie = await signInAdmin(app);
     browser = await launchBrowser();
@@ -98,8 +106,8 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
 
   it('records a portrait video as portrait', { skip: skipVideo }, async () => {
     await share({ file: join(clips, 'portrait.webm'), caption: 'Portrait clip' });
-    const tabletCookie = await pairTablet(app, cookie, 'v');
-    const feed = await (await fetch(`${app.url}/api/photos?granny=v`, { headers: { cookie: tabletCookie } })).json();
+    const tabletCookie = await pairTablet(app, cookie, 1);
+    const feed = await (await fetch(`${app.url}/api/photos?memberId=1`, { headers: { cookie: tabletCookie } })).json();
     assert.equal(feed.find(item => item.caption === 'Portrait clip').orientation, 'portrait');
     assert.equal(feed.find(item => item.caption === 'Splash video').orientation, 'landscape');
   });
@@ -128,14 +136,14 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
   describe('on the tablet', { skip: skipVideo }, () => {
     let tablet;
     before(async () => {
-      tablet = await browser.newPage({ viewport: viewports.tablet, cookie: await pairTablet(app, cookie, 'v') });
+      tablet = await browser.newPage({ viewport: viewports.tablet, cookie: await pairTablet(app, cookie, 1) });
       await tablet.goto(app.url + '/', 'Life by the Bookers');
     });
 
     it('uses small thumbnails on the Home strip', async () => {
       const sources = await tablet.ev(`[...document.querySelectorAll('.photos img')].map(i => i.getAttribute('src')).filter(s => s.includes('/api/'))`);
       assert.ok(sources.length >= 2);
-      assert.ok(sources.every(src => src.includes('/thumb?granny=v')), JSON.stringify(sources));
+      assert.ok(sources.every(src => src.includes('/thumb?memberId=1')), JSON.stringify(sources));
     });
 
     it('counts photos and videos together in an album', async () => {
@@ -148,7 +156,7 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
       await tablet.ev(`[...document.querySelectorAll('.album-cards button')].find(b => b.innerText.startsWith('All memories')).click()`);
       await tablet.waitForText('All albums');
       const sources = await tablet.ev(`[...document.querySelectorAll('.album-grid img')].map(i => i.getAttribute('src')).filter(s => s.includes('/api/'))`);
-      assert.ok(sources.length >= 4 && sources.every(src => src.includes('/thumb?granny=v')));
+      assert.ok(sources.length >= 4 && sources.every(src => src.includes('/thumb?memberId=1')));
       assert.equal(await tablet.ev(`document.querySelectorAll('.album-grid .play-badge').length`), 2);
     });
 

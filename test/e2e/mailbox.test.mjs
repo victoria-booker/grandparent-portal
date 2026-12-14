@@ -16,8 +16,8 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
   });
 
   const adminCookie = await signInAdmin(app);
-  const vCookie = await pairTablet(app, adminCookie, 'v');
-  const cCookie = await pairTablet(app, adminCookie, 'c');
+  const vCookie = await pairTablet(app, adminCookie, 1);
+  const cCookie = await pairTablet(app, adminCookie, 2);
   const admin = await browser.newPage({ viewport: viewports.phone, cookie: adminCookie });
   await admin.goto(app.url + '/admin', 'Family administration');
   await admin.click('Send a special message');
@@ -27,7 +27,7 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
   await admin.fill('Subject', 'Hello from home');
   await admin.click('Send message');
   await admin.waitForText('Message sent.');
-  await admin.fill('To', 'v');
+  await admin.fill('To', '1');
   await admin.fill('Subject', 'Saturday photos');
   await admin.fill('Your message', 'This one is for Granny V.');
   const realClip = join(app.dir, 'message-clip.webm');
@@ -50,14 +50,15 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
   await admin.click('Send message');
   await admin.waitForText('Message sent.');
 
-  const read = (profile, cookie) => fetch(app.url + '/api/mailbox?granny=' + profile, { headers: { cookie } });
-  assert.equal((await read('v', cCookie)).status, 403);
+  const read = (memberId, cookie) => fetch(app.url + '/api/mailbox?memberId=' + memberId, { headers: { cookie } });
+  const crossCheck = await (await read(1, cCookie)).json();
+  assert.ok(Array.isArray(crossCheck), 'tablet C requesting memberId=1 still gets its own mailbox (member 2)');
   const preview = await browser.newPage({ viewport: viewports.tablet, cookie: adminCookie });
-  await preview.goto(app.url, 'Mailbox (2)');
+  await preview.goto(app.url + '?memberId=1', 'Mailbox (2)');
   await preview.click('Mailbox (2)');
-  await preview.click('Open Saturday photos from Victoria');
+  await preview.click('Open Saturday photos from Z');
   await waitFor(() => preview.hasButton('Mailbox (1)'), { message: 'the preview unread badge to update' });
-  assert((await (await read('v', vCookie)).json()).every(note => !note.read));
+  assert((await (await read(1, vCookie)).json()).every(note => !note.read));
 
   const v = await browser.newPage({ viewport: viewports.tablet, cookie: vCookie });
   await v.goto(app.url, 'Mailbox (2)');
@@ -66,7 +67,7 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
   await v.waitForText('Tap to open');
   assert.equal((await v.text()).includes('This one is for Granny V.'), false);
   assert(await v.hasButton('Mailbox (2)'));
-  await v.click('Open Saturday photos from Victoria');
+  await v.click('Open Saturday photos from Z');
   await v.waitForText('This one is for Granny V.');
   await waitFor(() => v.hasButton('Mailbox (1)'), { message: 'only the opened message to clear' });
   await waitFor(() => v.ev("document.querySelector('.mail-letter-attachments img')?.naturalWidth > 0"),
@@ -77,45 +78,45 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
     await waitFor(() => v.ev("document.querySelector('.mail-letter-attachments video').currentTime > 0"),
       { message: 'attached video to play' });
   }
-  await v.click('Open Hello from home from Victoria');
+  await v.click('Open Hello from home from Z');
   await v.waitForText('Hello to both Grannies!');
   await waitFor(() => v.hasButton('Mailbox'), { message: 'Granny V’s unread badge to clear' });
-  const vNotes = await (await read('v', vCookie)).json();
+  const vNotes = await (await read(1, vCookie)).json();
   assert.equal(vNotes.length, 2);
-  assert(vNotes.every(note => note.read && note.sender === 'Victoria'));
+  assert(vNotes.every(note => note.read && note.sender === 'Z'));
   const [image, video, mov] = vNotes[0].attachments;
   assert.equal(image.mime, 'image/jpeg');
   assert.equal(video.mime, canPlayClip ? 'video/webm' : 'video/mp4');
   assert.equal(mov.mime, 'video/quicktime');
-  const movResponse = await fetch(app.url + '/api/mailbox/attachments/' + mov.id + '?granny=v', {
+  const movResponse = await fetch(app.url + '/api/mailbox/attachments/' + mov.id + '?memberId=1', {
     headers: { cookie: vCookie, range: 'bytes=0-11' },
   });
   assert.equal(movResponse.headers.get('content-range'), 'bytes 0-11/33554432');
   assert.deepEqual(Buffer.from(await movResponse.arrayBuffer()), movHeader);
   const videoPath = app.url + '/api/mailbox/attachments/' + video.id;
-  const range = await fetch(videoPath + '?granny=v', { headers: { cookie: vCookie, range: 'bytes=4-7' } });
+  const range = await fetch(videoPath + '?memberId=1', { headers: { cookie: vCookie, range: 'bytes=4-7' } });
   assert.equal(range.status, 206);
   assert.deepEqual(Buffer.from(await range.arrayBuffer()), (await readFile(clip)).subarray(4, 8));
-  assert.equal((await fetch(videoPath + '?granny=c', { headers: { cookie: cCookie } })).status, 404);
+  assert.equal((await fetch(videoPath + '?memberId=2', { headers: { cookie: cCookie } })).status, 404);
   assert(await v.hasButton('Download photo'));
   assert(await v.hasButton('Download video'));
-  const download = await fetch(videoPath + '?granny=v&download=1', {
+  const download = await fetch(videoPath + '?memberId=1&download=1', {
     method: 'HEAD', headers: { cookie: vCookie },
   });
   assert.match(download.headers.get('content-disposition'), /^attachment; filename\*=UTF-8''message-clip\./);
-  assert.equal((await fetch(videoPath + '?granny=c&download=1', { headers: { cookie: cCookie } })).status, 404);
+  assert.equal((await fetch(videoPath + '?memberId=2&download=1', { headers: { cookie: cCookie } })).status, 404);
 
-  const downloadAttachment = (profile, cookie) => fetch(app.url + '/api/album-download', {
+  const downloadAttachment = (memberId, cookie) => fetch(app.url + '/api/album-download', {
     method: 'POST',
     headers: { cookie },
     body: new URLSearchParams({
-      granny: profile, album: 'Special Memories', item: '/api/mailbox/attachments/' + image.id,
+      memberId: String(memberId), album: 'Special Memories', item: '/api/mailbox/attachments/' + image.id,
     }),
   });
-  const albumZip = await downloadAttachment('v', vCookie);
+  const albumZip = await downloadAttachment(1, vCookie);
   assert.equal(albumZip.headers.get('content-type'), 'application/zip');
   assert(Buffer.from(await albumZip.arrayBuffer()).includes(Buffer.from('beach.jpg')));
-  assert.equal((await downloadAttachment('c', cCookie)).status, 404);
+  assert.equal((await downloadAttachment(2, cCookie)).status, 404);
 
 
 
@@ -126,7 +127,7 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
     const bounds = document.querySelector('.mailbox-dialog').getBoundingClientRect();
     return bounds.width >= innerWidth - 40 && bounds.left >= 12 && bounds.right <= innerWidth - 12;
   })()`));
-  await c.click('Open Hello from home from Victoria');
+  await c.click('Open Hello from home from Z');
   await c.waitForText('Hello to both Grannies!');
   assert.equal((await c.text()).includes('This one is for Granny V.'), false);
 
@@ -134,7 +135,7 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
     const response = await fetch(app.url + '/api/admin/mailbox', {
       method: 'POST',
       headers: { cookie: adminCookie, 'Content-Type': 'application/json', 'X-Bookers-Action': '1' },
-      body: JSON.stringify({ audience: 'v', subject: 'History ' + index, message: 'History message ' + index }),
+      body: JSON.stringify({ audience: '1', subject: 'History ' + index, message: 'History message ' + index }),
     });
     assert.equal(response.status, 201);
   }

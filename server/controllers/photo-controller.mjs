@@ -8,7 +8,7 @@ function text(source, name, limit) {
   return String(source.get(name) ?? '').trim().slice(0, limit);
 }
 
-export function createPhotoController(photoRepo, travelRepo, json) {
+export function createPhotoController(photoRepo, travelRepo, settingsRepo, json) {
   async function receiveVideo(req, res, url, session) {
     if (req.headers['x-bookers-upload'] !== '1') return json(res, 415, { error: 'Upload a video from the admin form.' });
     if (Number(req.headers['content-length'] ?? 0) > maxVideoBytes) {
@@ -38,6 +38,7 @@ export function createPhotoController(photoRepo, travelRepo, json) {
       return json(res, 201, { id });
     } catch (error) {
       req.resume();
+      if (error.code === 'ERR_SQLITE_ERROR') return json(res, 400, { error: 'One or more recipients are invalid.' });
       if (error.status) return json(res, error.status, { error: error.message });
       throw error;
     }
@@ -68,6 +69,7 @@ export function createPhotoController(photoRepo, travelRepo, json) {
       const id = memberId ?? Number(url.searchParams.get('memberId'));
       if (!id) return json(res, 400, { error: 'Choose a family member.' });
       if (memberId && id !== memberId) return json(res, 403, { error: 'This tablet cannot access that profile.' });
+      if (!memberId && !settingsRepo.getMember(id)) return json(res, 400, { error: 'That family member does not exist.' });
       const rows = photoRepo.listForMember(id);
       return json(res, 200, rows.map(({ has_thumb: hasThumb, place_id: placeId, ...row }) => ({
         ...row, place: travelRepo.getPlace(placeId),
@@ -180,12 +182,18 @@ export function createPhotoController(photoRepo, travelRepo, json) {
     const thumb = thumbFile instanceof File && thumbFile.size > 0 && thumbFile.size <= maxThumbBytes
       ? Buffer.from(await thumbFile.arrayBuffer()) : null;
     const sender = form.get('sender') === 'Z' ? 'Z' : session.subject;
-    const id = photoRepo.insertPhoto({
-      mime, bytes, caption: text(form, 'caption', 240) || 'Family memory', sender,
-      album: text(form, 'album', 100), location: place?.label ?? text(form, 'location', 100),
-      orientation: form.get('orientation') === 'portrait' ? 'portrait' : 'landscape',
-      thumb: thumb && isJpeg(thumb) ? thumb : null, placeId: place?.id ?? null, recipientIds,
-    });
+    let id;
+    try {
+      id = photoRepo.insertPhoto({
+        mime, bytes, caption: text(form, 'caption', 240) || 'Family memory', sender,
+        album: text(form, 'album', 100), location: place?.label ?? text(form, 'location', 100),
+        orientation: form.get('orientation') === 'portrait' ? 'portrait' : 'landscape',
+        thumb: thumb && isJpeg(thumb) ? thumb : null, placeId: place?.id ?? null, recipientIds,
+      });
+    } catch (err) {
+      if (err.code === 'ERR_SQLITE_ERROR') return json(res, 400, { error: 'One or more recipients are invalid.' });
+      throw err;
+    }
     return json(res, 201, { id });
   };
 }

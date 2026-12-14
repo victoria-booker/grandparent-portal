@@ -19,8 +19,7 @@ interface Entry {
   album: string;
   location: string;
   place?: SavedPlace | null;
-  granny_v: number;
-  granny_c: number;
+  recipients: { id: number; name: string }[];
   kind: 'photo' | 'video';
   has_thumb: number;
 }
@@ -32,8 +31,10 @@ const NEW_ALBUM = '__new__';
 const composingNote = pagePath === '/admin/note';
 const share = ref(pagePath === '/admin/share');
 const items = ref<Entry[]>([]);
-const recipients = ref(['c', 'v']);
-const everyone = computed(() => recipients.value.length === 2);
+interface Member { id: number; name: string; display_name: string; theme_id: number | null; sort_order: number }
+const members = ref<Member[]>([]);
+const recipients = ref<number[]>([]);
+const everyone = computed(() => members.value.length > 0 && recipients.value.length === members.value.length);
 const pairCode = ref('');
 const pairProfile = ref('');
 const pairError = ref('');
@@ -41,8 +42,6 @@ const pairing = ref(false);
 const paired = ref<{ id: number; name: string; displayName: string; paired: boolean }[]>([]);
 const unpairing = ref(false);
 const whatsappNumber = ref('');
-const nameV = ref('');
-const nameC = ref('');
 const familySaving = ref(false);
 const familyStatus = ref('');
 const asZ = ref(false);
@@ -181,12 +180,14 @@ async function unpair(member: { id: number; name: string }) {
   }
 }
 
-interface FamilyResponse { whatsapp: string; profiles: { profile: string; display_name: string }[] }
+interface FamilyResponse { whatsapp: string; members: Member[] }
 
 function applyFamily(data: FamilyResponse) {
   whatsappNumber.value = data.whatsapp || '';
-  nameV.value = data.profiles?.find(p => p.profile === 'v')?.display_name ?? '';
-  nameC.value = data.profiles?.find(p => p.profile === 'c')?.display_name ?? '';
+  if (data.members) {
+    members.value = data.members;
+    if (!recipients.value.length) recipients.value = data.members.map(m => m.id);
+  }
 }
 
 async function loadFamily() {
@@ -367,7 +368,7 @@ async function backfillThumbnails() {
     for (const item of [...items.value]) {
       if (item.has_thumb || item.kind === 'video') continue;
       try {
-        const response = await fetch(sitePath(`/api/photos/${item.id}?granny=${item.granny_v ? 'v' : 'c'}`));
+        const response = await fetch(sitePath(`/api/photos/${item.id}?memberId=${item.recipients[0]?.id ?? 0}`));
         if (!response.ok) continue;
         const bitmap = await createImageBitmap(await response.blob());
         const thumb = await drawThumb(bitmap, bitmap.width, bitmap.height);
@@ -458,14 +459,15 @@ async function publish() {
   }
   saving.value = true;
   const sender = asZ.value ? 'Z' : props.account;
-  const audience = everyone.value ? 'Granny C and Granny V' : recipients.value[0] === 'c' ? 'Granny C' : 'Granny V';
+  const audienceNames = recipients.value.map(id => members.value.find(m => m.id === id)?.display_name || members.value.find(m => m.id === id)?.name || '');
+  const audience = everyone.value ? 'everyone' : audienceNames.join(' and ');
   try {
     let response: Response;
     if (isVideo.value) {
       const query = new URLSearchParams({
         caption: caption.value, album: albumName.value, location: place.value, placeId: uploadPlace.value?.id ?? '', orientation: orientation.value, sender,
       });
-      recipients.value.forEach(recipient => query.append('recipient', recipient));
+      recipients.value.forEach(id => query.append('recipient', String(id)));
       response = await fetch(sitePath(`/api/admin/videos?${query}`), {
         method: 'POST', headers: { 'X-Bookers-Upload': '1', 'Content-Type': selected.value.type }, body: selected.value,
       });
@@ -479,7 +481,7 @@ async function publish() {
       form.set('album', albumName.value);
       form.set('location', place.value);
       if (uploadPlace.value) form.set('placeId', uploadPlace.value.id);
-      recipients.value.forEach(recipient => form.append('recipient', recipient));
+      recipients.value.forEach(id => form.append('recipient', String(id)));
       response = await fetch(sitePath('/api/admin/photos'), {
         method: 'POST', headers: { 'X-Bookers-Upload': '1' }, body: form,
       });
@@ -530,9 +532,8 @@ async function publish() {
         <fieldset :disabled="saving">
           <legend>Who should see this?</legend>
           <label class="recipient"><span>Everyone</span><input type="checkbox" :checked="everyone"
-            @change="recipients = everyone ? [] : ['c', 'v']" /></label>
-          <label class="recipient"><span>Granny C</span><input v-model="recipients" type="checkbox" value="c" /></label>
-          <label class="recipient"><span>Granny V</span><input v-model="recipients" type="checkbox" value="v" /></label>
+            @change="recipients = everyone ? [] : members.map(m => m.id)" /></label>
+          <label v-for="m in members" :key="m.id" class="recipient"><span>{{ m.display_name || m.name }}</span><input v-model="recipients" type="checkbox" :value="m.id" /></label>
         </fieldset>
         <label class="upload-field">
           <img v-if="photoPreview" :src="photoPreview" alt="" />
@@ -572,7 +573,7 @@ async function publish() {
       <p v-if="status" class="admin-status" role="status">{{ status }}</p>
       <a class="share-card" :href="sitePath('/admin/share')">
         <span class="share-icon"><Images /></span>
-        <span class="share-copy"><strong>Share a memory</strong><small>Send a photo to Granny V or Granny C.</small></span>
+        <span class="share-copy"><strong>Share a memory</strong><small>Send a photo to the family.</small></span>
         <ArrowRight class="share-arrow" />
       </a>
       <a class="share-card note-card" :href="sitePath('/admin/note')">
@@ -621,10 +622,10 @@ async function publish() {
               <input v-if="managing" type="checkbox" class="pick" :aria-label="`Select ${item.caption}`"
                 :checked="selection.includes(item.id)" @change="toggleSelected(item.id)" />
               <img v-if="item.has_thumb || item.kind === 'photo'" alt="" loading="lazy"
-                :src="sitePath(item.has_thumb ? `/api/photos/${item.id}/thumb?granny=${item.granny_v ? 'v' : 'c'}` : `/api/photos/${item.id}?granny=${item.granny_v ? 'v' : 'c'}`)" />
+                :src="sitePath(item.has_thumb ? `/api/photos/${item.id}/thumb?memberId=${item.recipients[0]?.id ?? 0}` : `/api/photos/${item.id}?memberId=${item.recipients[0]?.id ?? 0}`)" />
               <span v-else class="video-tile"><Video /></span>
               <div><strong>{{ item.caption }}</strong>
-                <p>{{ item.kind === 'video' ? 'Video · ' : '' }}{{ item.sender }} · {{ item.granny_v && item.granny_c ? 'Everyone' : item.granny_v ? 'Granny V' : 'Granny C' }}</p>
+                <p>{{ item.kind === 'video' ? 'Video · ' : '' }}{{ item.sender }} · {{ item.recipients.length === members.length ? 'Everyone' : item.recipients.map(r => r.name).join(', ') }}</p>
                 <label class="album-picker">Album
                   <select :aria-label="`Album for ${item.caption}`" @change="changeAlbum(item, $event)">
                     <option value="" :selected="!item.album.trim()">No album</option>
@@ -672,8 +673,7 @@ async function publish() {
       <section class="admin-previews" aria-labelledby="previews-heading">
         <h2 id="previews-heading">Tablet previews</h2>
         <div class="preview-links">
-          <a :href="sitePath('/')" target="_blank" rel="noopener" aria-label="Preview Granny V"><Tablet /><span>Granny V</span><ArrowRight /></a>
-          <a :href="sitePath('/?granny=c')" target="_blank" rel="noopener" aria-label="Preview Granny C"><Tablet /><span>Granny C</span><ArrowRight /></a>
+          <a v-for="m in members" :key="m.id" :href="sitePath(`/?memberId=${m.id}`)" target="_blank" rel="noopener" :aria-label="`Preview ${m.display_name || m.name}`"><Tablet /><span>{{ m.display_name || m.name }}</span><ArrowRight /></a>
         </div>
       </section>
       <section class="admin-previews" aria-labelledby="pairing-heading">
@@ -695,15 +695,10 @@ async function publish() {
 
       <section class="admin-previews family-section" aria-labelledby="family-heading">
         <h2 id="family-heading">Family</h2>
-        <div class="family-member">
-          <h3>Granny V</h3>
-          <label>Display name <input v-model="nameV" type="text" placeholder="Granny" maxlength="40" @change="saveFamily({ profile: 'v', displayName: nameV })" /></label>
-          <p class="admin-hint">The greeting on her tablet, e.g. "Good morning, {{ nameV || 'Granny' }}!"</p>
-        </div>
-        <div class="family-member">
-          <h3>Granny C</h3>
-          <label>Display name <input v-model="nameC" type="text" placeholder="Granny" maxlength="40" @change="saveFamily({ profile: 'c', displayName: nameC })" /></label>
-          <p class="admin-hint">The greeting on her tablet, e.g. "Good morning, {{ nameC || 'Granny' }}!"</p>
+        <div v-for="m in members" :key="m.id" class="family-member">
+          <h3>{{ m.name }}</h3>
+          <label>Display name <input :value="m.display_name" type="text" :placeholder="m.name" maxlength="40" @change="(e: Event) => { m.display_name = (e.target as HTMLInputElement).value; saveFamily({ memberId: String(m.id), displayName: m.display_name }); }" /></label>
+          <p class="admin-hint">The greeting on the tablet, e.g. "Good morning, {{ m.display_name || m.name }}!"</p>
         </div>
         <div class="family-member">
           <h3>Call Z</h3>

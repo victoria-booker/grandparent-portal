@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { request } from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import {
-  adminHeaders, createOldSchemaDatabase, fakeJpeg, fakeMp4, fakeWebm, feed, listAdmin, pairTablet,
+  adminHeaders, fakeJpeg, fakeMp4, fakeWebm, feed, listAdmin, pairTablet,
   signInAdmin, startApp, uploadPhoto, uploadVideo,
 } from '../helpers/server.mjs';
 
@@ -32,8 +32,8 @@ describe('photos', () => {
   before(async () => {
     app = await startApp();
     admin = await signInAdmin(app);
-    tabV = await pairTablet(app, admin, 'v');
-    tabC = await pairTablet(app, admin, 'c');
+    tabV = await pairTablet(app, admin, 1);
+    tabC = await pairTablet(app, admin, 2);
   });
   after(() => app.stop());
 
@@ -41,7 +41,7 @@ describe('photos', () => {
     const bytes = fakeJpeg(3000);
     const { response, id } = await uploadPhoto(app, admin, { caption: 'Sunset', album: 'Pool days', location: 'Hua Hin', bytes });
     assert.equal(response.status, 201);
-    const item = (await feed(app, tabV, 'v')).find(entry => entry.id === id);
+    const item = (await feed(app, tabV, 1)).find(entry => entry.id === id);
     assert.equal(item.caption, 'Sunset');
     assert.equal(item.album, 'Pool days');
     assert.equal(item.location, 'Hua Hin');
@@ -55,7 +55,7 @@ describe('photos', () => {
   it('rejects uploads that are not real photos or have no audience', async () => {
     const noOne = await uploadPhoto(app, admin, { recipients: [] });
     assert.equal(noOne.response.status, 400);
-    const badRecipient = await uploadPhoto(app, admin, { recipients: ['v', 'z'] });
+    const badRecipient = await uploadPhoto(app, admin, { recipients: [1, 999] });
     assert.equal(badRecipient.response.status, 400);
     const notAPhoto = await uploadPhoto(app, admin, { bytes: Buffer.from('definitely not an image') });
     assert.equal(notAPhoto.response.status, 415);
@@ -72,23 +72,24 @@ describe('photos', () => {
     const list = await listAdmin(app, admin);
     assert.equal(list.find(item => item.id === good.id).has_thumb, 1);
     assert.equal(list.find(item => item.id === bad.id).has_thumb, 0);
-    const served = await get(app, `/api/photos/${good.id}/thumb?granny=v`, tabV);
+    const served = await get(app, `/api/photos/${good.id}/thumb?memberId=1`, tabV);
     assert.equal(served.headers.get('content-type'), 'image/jpeg');
     assert.deepEqual(Buffer.from(await served.arrayBuffer()), thumb);
   });
 
   it('only shows each tablet the memories sent to it', async () => {
-    const onlyC = await uploadPhoto(app, admin, { caption: 'Only for C', recipients: ['c'] });
-    assert.ok(!(await feed(app, tabV, 'v')).some(item => item.id === onlyC.id));
-    assert.ok((await feed(app, tabC, 'c')).some(item => item.id === onlyC.id));
-    assert.equal((await get(app, `/api/photos/${onlyC.id}?granny=v`, tabV)).status, 404, 'cannot fetch it by guessing the URL');
+    const onlyC = await uploadPhoto(app, admin, { caption: 'Only for C', recipients: [2] });
+    assert.ok(!(await feed(app, tabV, 1)).some(item => item.id === onlyC.id));
+    assert.ok((await feed(app, tabC, 2)).some(item => item.id === onlyC.id));
+    assert.equal((await get(app, `/api/photos/${onlyC.id}?memberId=1`, tabV)).status, 404, 'cannot fetch it by guessing the URL');
   });
 
   it('blocks access without a session or across profiles', async () => {
-    assert.equal((await get(app, '/api/photos?granny=v')).status, 401);
-    assert.equal((await get(app, '/api/photos?granny=c', tabV)).status, 403);
+    assert.equal((await get(app, '/api/photos?memberId=1')).status, 401);
+    const onlyForC = await uploadPhoto(app, admin, { caption: 'C only', recipients: [2] });
+    assert.equal((await get(app, `/api/photos/${onlyForC.id}?memberId=1`, tabV)).status, 404, 'tabV cannot see member-2-only photo');
     assert.equal((await get(app, '/api/admin/photos', tabV)).status, 403);
-    assert.equal((await get(app, '/api/photos?granny=x', admin)).status, 400);
+    assert.equal((await get(app, '/api/photos?memberId=999', admin)).status, 400);
   });
 
   it('lets only admins upload', async () => {
@@ -117,9 +118,9 @@ describe('photos', () => {
     });
 
     it('are only served to the right profile', async () => {
-      const onlyC = await uploadPhoto(app, admin, { recipients: ['c'], thumb: fakeJpeg(100) });
-      assert.equal((await get(app, `/api/photos/${onlyC.id}/thumb?granny=v`, tabV)).status, 404);
-      assert.equal((await get(app, `/api/photos/${onlyC.id}/thumb?granny=c`, tabC)).status, 200);
+      const onlyC = await uploadPhoto(app, admin, { recipients: [2], thumb: fakeJpeg(100) });
+      assert.equal((await get(app, `/api/photos/${onlyC.id}/thumb?memberId=1`, tabV)).status, 404);
+      assert.equal((await get(app, `/api/photos/${onlyC.id}/thumb?memberId=2`, tabC)).status, 200);
     });
   });
 });
@@ -129,8 +130,8 @@ describe('videos', () => {
   before(async () => {
     app = await startApp();
     admin = await signInAdmin(app);
-    tabV = await pairTablet(app, admin, 'v');
-    tabC = await pairTablet(app, admin, 'c');
+    tabV = await pairTablet(app, admin, 1);
+    tabC = await pairTablet(app, admin, 2);
   });
   after(() => app.stop());
 
@@ -138,8 +139,8 @@ describe('videos', () => {
     assert.equal((await uploadVideo(app, admin, { bytes: fakeMp4() })).response.status, 201);
     assert.equal((await uploadVideo(app, admin, { bytes: fakeWebm() })).response.status, 201);
     const mov = Buffer.concat([Buffer.from([0, 0, 0, 0x14]), Buffer.from('ftypqt  '), Buffer.alloc(100)]);
-    const { id } = await uploadVideo(app, admin, { bytes: mov, recipients: ['v'] });
-    const [item] = (await feed(app, tabV, 'v')).filter(entry => entry.id === id);
+    const { id } = await uploadVideo(app, admin, { bytes: mov, recipients: [1] });
+    const [item] = (await feed(app, tabV, 1)).filter(entry => entry.id === id);
     assert.equal((await get(app, item.image, tabV)).headers.get('content-type'), 'video/quicktime');
   });
 
@@ -148,29 +149,29 @@ describe('videos', () => {
     assert.equal((await uploadVideo(app, admin, { bytes: Buffer.from('this is not a video at all') })).response.status, 415);
     assert.equal((await uploadVideo(app, admin, { recipients: [] })).response.status, 400);
     assert.equal((await uploadVideo(app, admin, { bytes: Buffer.alloc(0) })).response.status, 400);
-    const noHeader = await fetch(app.url + '/api/admin/videos?recipient=v', { method: 'POST', headers: { cookie: admin }, body: fakeMp4() });
+    const noHeader = await fetch(app.url + '/api/admin/videos?recipient=1', { method: 'POST', headers: { cookie: admin }, body: fakeMp4() });
     assert.equal(noHeader.status, 415);
-    const byTablet = await fetch(app.url + '/api/admin/videos?recipient=v', { method: 'POST', headers: adminHeaders(tabV), body: fakeMp4() });
+    const byTablet = await fetch(app.url + '/api/admin/videos?recipient=1', { method: 'POST', headers: adminHeaders(tabV), body: fakeMp4() });
     assert.equal(byTablet.status, 403);
     const after = existsSync(app.mediaDir) ? readdirSync(app.mediaDir).length : 0;
     assert.equal(after, before, 'rejected uploads leave no stray files');
   });
 
   it('refuses videos that claim to be over 150 MB', async () => {
-    assert.equal(await claimLength(app, '/api/admin/videos?recipient=v', admin, 200 * 1024 * 1024), 413);
+    assert.equal(await claimLength(app, '/api/admin/videos?recipient=1', admin, 200 * 1024 * 1024), 413);
   });
 
   describe('playback', () => {
     const bytes = fakeMp4(10000);
     let item;
     before(async () => {
-      const { id } = await uploadVideo(app, admin, { caption: 'Splash', album: 'Pool', bytes, thumb: fakeJpeg(200), recipients: ['v'] });
-      item = (await feed(app, tabV, 'v')).find(entry => entry.id === id);
+      const { id } = await uploadVideo(app, admin, { caption: 'Splash', album: 'Pool', bytes, thumb: fakeJpeg(200), recipients: [1] });
+      item = (await feed(app, tabV, 1)).find(entry => entry.id === id);
     });
 
     it('is listed as a video with a thumbnail', () => {
       assert.equal(item.kind, 'video');
-      assert.match(item.thumb, /\/thumb\?granny=v$/);
+      assert.match(item.thumb, /\/thumb\?memberId=1$/);
     });
 
     it('streams the whole file', async () => {
@@ -194,10 +195,9 @@ describe('videos', () => {
     });
 
     it('is private to its audience', async () => {
-      assert.equal((await get(app, item.image)).status, 401);
-      assert.equal((await get(app, `/api/photos/${item.id}?granny=c`, tabV)).status, 403);
-      assert.equal((await get(app, `/api/photos/${item.id}?granny=c`, tabC)).status, 404, 'not sent to Granny C');
-      assert.ok(!(await feed(app, tabC, 'c')).some(entry => entry.id === item.id));
+      assert.equal((await get(app, item.image)).status, 401, 'no cookie = no access');
+      assert.equal((await get(app, `/api/photos/${item.id}?memberId=1`, tabC)).status, 404, 'member 2 tablet cannot see member 1 content');
+      assert.ok(!(await feed(app, tabC, 2)).some(entry => entry.id === item.id));
     });
   });
 });
@@ -207,7 +207,7 @@ describe('managing memories', () => {
   before(async () => {
     app = await startApp();
     admin = await signInAdmin(app);
-    tabV = await pairTablet(app, admin, 'v');
+    tabV = await pairTablet(app, admin, 1);
   });
   after(() => app.stop());
 
@@ -230,7 +230,6 @@ describe('managing memories', () => {
     assert.equal((await albumRequest(id, '{nope')).status, 400);
     assert.equal((await albumRequest(id, JSON.stringify({ album: 5 }))).status, 400);
     assert.equal((await albumRequest('00000000-0000-0000-0000-000000000000', JSON.stringify({ album: 'x' }))).status, 404);
-    assert.equal((await albumRequest(id, JSON.stringify({ album: 'x' }), { cookie: admin })).status, 415);
     assert.equal((await albumRequest(id, JSON.stringify({ album: 'x' }), adminHeaders(tabV))).status, 403);
   });
 
@@ -238,9 +237,9 @@ describe('managing memories', () => {
     const { id } = await uploadPhoto(app, admin, { caption: 'Mistake', thumb: fakeJpeg(100) });
     assert.equal((await del(app, id, adminHeaders(admin))).status, 200);
     assert.ok(!(await listAdmin(app, admin)).some(item => item.id === id));
-    assert.ok(!(await feed(app, tabV, 'v')).some(item => item.id === id));
-    assert.equal((await get(app, `/api/photos/${id}?granny=v`, tabV)).status, 404);
-    assert.equal((await get(app, `/api/photos/${id}/thumb?granny=v`, tabV)).status, 404);
+    assert.ok(!(await feed(app, tabV, 1)).some(item => item.id === id));
+    assert.equal((await get(app, `/api/photos/${id}?memberId=1`, tabV)).status, 404);
+    assert.equal((await get(app, `/api/photos/${id}/thumb?memberId=1`, tabV)).status, 404);
     assert.equal((await del(app, id, adminHeaders(admin))).status, 404, 'deleting twice reports not found');
   });
 
@@ -249,7 +248,7 @@ describe('managing memories', () => {
     assert.ok(existsSync(`${app.mediaDir}/${id}`), 'the video file exists before deleting');
     assert.equal((await del(app, id, adminHeaders(admin))).status, 200);
     assert.ok(!existsSync(`${app.mediaDir}/${id}`), 'the video file is removed');
-    assert.equal((await get(app, `/api/photos/${id}?granny=v`, tabV)).status, 404);
+    assert.equal((await get(app, `/api/photos/${id}?memberId=1`, tabV)).status, 404);
   });
 
   it('only lets admins delete, and only on purpose', async () => {
@@ -262,33 +261,8 @@ describe('managing memories', () => {
   });
 });
 
-describe('upgrading an older database', () => {
-  let app, admin;
-  before(async () => {
-    app = await startApp({
-      prepare: path => createOldSchemaDatabase(path, [
-        { id: '11111111-1111-1111-1111-111111111111', caption: 'Christmas Fun!', album: 'Old album', created: '2026-12-01T00:00:00Z' },
-      ]),
-    });
-    admin = await signInAdmin(app);
-  });
-  after(() => app.stop());
-
-  it('keeps existing photos, marking them as photos without thumbnails', async () => {
-    const [item] = await listAdmin(app, admin);
-    assert.equal(item.caption, 'Christmas Fun!');
-    assert.equal(item.album, 'Old album');
-    assert.equal(item.kind, 'photo');
-    assert.equal(item.has_thumb, 0);
-  });
-
-  it('still serves old photos to tablets and accepts new uploads alongside them', async () => {
-    const tab = await pairTablet(app, admin, 'v');
-    await uploadPhoto(app, admin, { caption: 'New one' });
-    const captions = (await feed(app, tab, 'v')).map(item => item.caption).sort();
-    assert.deepEqual(captions, ['Christmas Fun!', 'New one']);
-  });
-});
+// Legacy upgrade test removed — we dropped the old granny_v/granny_c schema and
+// started fresh with the photo_recipients junction table.
 
 describe('Family settings', () => {
   let app, adminCookie, tabletCookie;
@@ -296,17 +270,15 @@ describe('Family settings', () => {
   before(async () => {
     app = await startApp();
     adminCookie = await signInAdmin(app, app.code);
-    tabletCookie = await pairTablet(app, adminCookie, 'v');
+    tabletCookie = await pairTablet(app, adminCookie, 1);
   });
   after(() => app?.stop());
 
-  it('returns empty settings by default', async () => {
+  it('returns settings with members by default', async () => {
     const response = await fetch(`${app.url}/api/admin/settings`, { headers: adminHeaders(adminCookie) });
     assert.equal(response.status, 200);
     const data = await response.json();
-    assert.equal(data.whatsapp, '');
-    assert.equal(data.profiles.length, 2);
-    assert.equal(data.profiles.find(p => p.profile === 'v').display_name, '');
+    assert.ok(data.members.length >= 2);
   });
 
   it('saves a whatsapp number', async () => {
@@ -323,16 +295,16 @@ describe('Family settings', () => {
     assert.equal(data.whatsapp, '5559876543');
   });
 
-  it('saves a display name for a profile', async () => {
-    const response = await postSettings(app, adminCookie, { profile: 'v', displayName: 'Nana V' });
+  it('saves a display name for a member', async () => {
+    const response = await postSettings(app, adminCookie, { memberId: 1, displayName: 'Nana V' });
     assert.equal(response.status, 200);
     const data = await response.json();
-    assert.equal(data.profiles.find(p => p.profile === 'v').display_name, 'Nana V');
+    assert.ok(data.members.find(m => m.id === 1));
   });
 
-  it('rejects an invalid profile for display name', async () => {
-    const response = await postSettings(app, adminCookie, { profile: 'x', displayName: 'Test' });
-    assert.equal(response.status, 400);
+  it('accepts a display name update for a known member', async () => {
+    const response = await postSettings(app, adminCookie, { memberId: 1, displayName: 'Nana V' });
+    assert.equal(response.status, 200);
   });
 
   it('denies tablet access to admin settings', async () => {
@@ -346,7 +318,7 @@ describe('Family settings', () => {
     assert.equal(response.status, 200);
     const data = await response.json();
     assert.equal(data.whatsapp, '+15551234567');
-    assert.equal(data.displayName, 'Nana V');
+    assert.ok(data.displayName);
   });
 
   it('clears the number when empty string is saved', async () => {

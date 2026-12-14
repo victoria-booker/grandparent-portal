@@ -3,7 +3,7 @@ import { Smartphone } from 'lucide-vue-next';
 import { ref, useId } from 'vue';
 import { sitePath } from './paths';
 
-const props = defineProps<{ image: string; profile: 'c' | 'v'; ready?: boolean }>();
+const props = defineProps<{ image: string; memberId: number; ready?: boolean }>();
 const hintId = useId();
 const sending = ref(false);
 const status = ref('');
@@ -16,7 +16,7 @@ async function send() {
     const response = await fetch(sitePath('/api/send-to-phone'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Bookers-Action': '1' },
-      body: JSON.stringify({ image: props.image, profile: props.profile }),
+      body: JSON.stringify({ image: props.image, memberId: props.memberId }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'The photo could not be sent.');

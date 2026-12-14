@@ -7,12 +7,12 @@ import { mailboxAttachmentPath } from './mailboxApi';
 import type { MailboxNote } from './mailboxApi';
 import { sitePath } from './paths';
 
-const props = defineProps<{ note: MailboxNote; profile: 'c' | 'v'; opened: boolean; dateLabel: string; phoneDeliveryReady?: boolean }>();
+const props = defineProps<{ note: MailboxNote; memberId: number; opened: boolean; dateLabel: string; phoneDeliveryReady?: boolean }>();
 const emit = defineEmits<{ open: [] }>();
 const vFocusLetter = { mounted: (element: HTMLElement) => element.focus({ preventScroll: true }) };
 
 const subject = computed(() => props.note.subject || 'Special message');
-const attachmentUrl = (id: number) => sitePath(mailboxAttachmentPath(id, props.profile));
+const attachmentUrl = (id: number) => sitePath(mailboxAttachmentPath(id, props.memberId));
 </script>
 
 <template>
@@ -51,7 +51,7 @@ const attachmentUrl = (id: number) => sitePath(mailboxAttachmentPath(id, props.p
               :aria-label="'Video from ' + note.sender + ' · ' + attachment.name" />
             <div class="mail-attachment-actions">
               <SendToPhoneButton v-if="attachment.mime.startsWith('image/')"
-                :image="mailboxAttachmentPath(attachment.id, profile)" :profile="profile" :ready="phoneDeliveryReady" />
+                :image="mailboxAttachmentPath(attachment.id, memberId)" :member-id="memberId" :ready="phoneDeliveryReady" />
               <SavePhotoButton v-if="attachment.mime.startsWith('image/')" :url="attachmentUrl(attachment.id)" :name="attachment.name" />
               <a v-else class="mail-download" :href="attachmentUrl(attachment.id) + '&download=1'" :download="attachment.name">
                 <Download aria-hidden="true" />

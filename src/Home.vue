@@ -20,10 +20,10 @@ import { travelRequest } from './travelApi';
 
 const TravelMap = defineAsyncComponent(() => import('./TravelMap.vue'));
 
-const props = defineProps<{ profile?: 'v' | 'c' }>();
+const props = defineProps<{ profile?: string }>();
 const params = new URLSearchParams(location.search);
 const travelDemo = import.meta.env.DEV && params.get('travels') === 'demo';
-const grannyC = (props.profile ?? params.get('granny')?.toLowerCase()) === 'c';
+const memberId = Number(props.profile ?? params.get('memberId') ?? params.get('granny'));
 const fullPortraitPreview = params.get('portrait') === 'full';
 const samplePortrait = memories.findIndex(memory => memory.orientation === 'portrait' && !memory.companion);
 const now = ref(new Date());
@@ -36,9 +36,8 @@ const notes = ref<MailboxNote[]>([]);
 const mailboxLoading = ref(false);
 const mailboxError = ref('');
 const unreadNotes = computed(() => notes.value.filter(note => !note.read).length);
-const mailboxProfile = grannyC ? 'c' : 'v';
 const phoneDeliveryReady = ref<boolean>();
-const mailboxPath = `/api/mailbox?granny=${mailboxProfile}`;
+const mailboxPath = `/api/mailbox?memberId=${memberId}`;
 const openedNotes = ref<number[]>([]);
 const mailboxPageSize = 10;
 const visibleNoteCount = ref(mailboxPageSize);
@@ -96,7 +95,7 @@ const specialMemories = computed<Memory[]>(() => notes.value.flatMap(note =>
     caption: note.subject || 'Special message',
     sender: note.sender,
     created: note.created,
-    image: mailboxAttachmentPath(attachment.id, mailboxProfile),
+    image: mailboxAttachmentPath(attachment.id, memberId),
     alt: attachment.name,
     kind: attachment.mime.startsWith('video/') ? 'video' : 'photo',
   })),
@@ -121,7 +120,7 @@ async function refreshFamilyPhotos() {
   refreshOlderPhotos();
   feedLoading = true;
   try {
-    const response = await fetch(sitePath(`/api/photos?granny=${grannyC ? 'c' : 'v'}`), { signal: feedRequest.signal });
+    const response = await fetch(sitePath(`/api/photos?memberId=${memberId}`), { signal: feedRequest.signal });
     if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return;
     const next: Memory[] = await response.json();
     const listChanged = next[0]?.image !== uploads.value[0]?.image;
@@ -499,7 +498,7 @@ async function openMessage(note: MailboxNote) {
 
 async function loadPhoneDelivery() {
   try {
-    const response = await fetch(sitePath(`/api/send-to-phone?granny=${mailboxProfile}`), { signal: feedRequest.signal });
+    const response = await fetch(sitePath(`/api/send-to-phone?memberId=${memberId}`), { signal: feedRequest.signal });
     if (!response.ok) return;
     const result = await response.json();
     phoneDeliveryReady.value = result.ready === true;
@@ -614,7 +613,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dashboard" :class="{ purple: grannyC, night }">
+  <div class="dashboard" :class="{ night }">
     <aside class="sidebar">
       <div class="brand"><strong>bookers.</strong><small>FAMILY PORTAL</small></div>
       <nav aria-label="Family portal">
@@ -743,7 +742,7 @@ onUnmounted(() => {
               <button v-if="selectingPhotos" type="button" @click="clearPhotoSelection">Cancel selection</button>
               <button v-else-if="albumHasPhotos" type="button" @click="selectingPhotos = true">Select photos</button>
               <form :action="sitePath('/api/album-download')" method="post">
-                <input type="hidden" name="granny" :value="mailboxProfile" />
+                <input type="hidden" name="memberId" :value="memberId" />
                 <input type="hidden" name="album" :value="currentAlbum.title + (selectingPhotos ? ' selected photos' : '')" />
                 <input v-for="item in albumDownloadItems" :key="item.image" type="hidden" name="item" :value="item.image" />
                 <button type="submit" :disabled="!albumDownloadItems.length">
@@ -796,7 +795,7 @@ onUnmounted(() => {
           <span>{{ viewed.sender }} · {{ memoryDate(viewed) }}<template v-if="viewed.location"> · {{ viewed.location }}</template></span>
           <div class="viewer-photo-actions">
             <SendToPhoneButton v-if="viewed.kind !== 'video'" :key="viewed.image"
-              :image="viewed.image" :profile="mailboxProfile" :ready="phoneDeliveryReady" />
+              :image="viewed.image" :member-id="memberId" :ready="phoneDeliveryReady" />
             <SavePhotoButton v-if="viewed.kind !== 'video'" :key="viewed.image" :url="photo(viewed.image)" :name="viewed.alt" />
             <a v-else class="viewer-download" :href="viewerDownload.href" :download="viewerDownload.name">
               <Download aria-hidden="true" /> Download video
@@ -819,7 +818,7 @@ onUnmounted(() => {
         <p v-else-if="!notes.length">No notes yet.</p>
         <ul v-if="notes.length" class="mailbox-notes" aria-label="Notes from your family">
           <li v-for="note in visibleNotes" :key="note.id">
-            <MailboxLetter :note="note" :profile="mailboxProfile" :phone-delivery-ready="phoneDeliveryReady" :opened="openedNotes.includes(note.id)"
+            <MailboxLetter :note="note" :member-id="memberId" :phone-delivery-ready="phoneDeliveryReady" :opened="openedNotes.includes(note.id)"
               :date-label="memoryDateLabel(note.created, familyToday, zone)"
               @open="openMessage(note)" />
           </li>

@@ -10,8 +10,8 @@ export interface MailboxNote {
   attachments: { id: number; name: string; mime: string }[];
 }
 
-export function mailboxAttachmentPath(id: number, profile: 'c' | 'v') {
-  return `/api/mailbox/attachments/${id}?granny=${profile}`;
+export function mailboxAttachmentPath(id: number, memberId: number) {
+  return `/api/mailbox/attachments/${id}?memberId=${memberId}`;
 }
 
 export async function mailboxRequest<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
