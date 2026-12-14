@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Images, Mail, Phone, Tablet, Video } from 'lucid
 import { accessRequest } from './access';
 import { pagePath, sitePath } from './paths';
 import ComposeNote from './ComposeNote.vue';
+import AdminDropdown from './AdminDropdown.vue';
 import AdminMediaPicker from './AdminMediaPicker.vue';
 import PlacePicker from './PlacePicker.vue';
 import RecipientDropdown from './RecipientDropdown.vue';
@@ -48,8 +49,17 @@ function navigate(to: AdminView) {
 }
 function goBack() { navigate('dashboard'); }
 const items = ref<Entry[]>([]);
-interface Member { id: number; name: string; display_name: string; phone_number: string; theme_id: number | null; sort_order: number }
+interface Theme { id: number; name: string; primary_color: string; accent_color: string; background: string }
+interface Member { id: number; name: string; display_name: string; phone_number: string; theme_id: number | null; theme_name?: string; primary_color?: string; sort_order: number }
+interface FrameSettings { activate_after: number; time_per_photo: number; photo_source: string; transition: string }
 const members = ref<Member[]>([]);
+const themes = ref<Theme[]>([]);
+const selectedMember = ref<number | null>(null);
+const frameSettings = ref<FrameSettings | null>(null);
+const frameSaving = ref(false);
+const addingMember = ref(false);
+const newMemberName = ref('');
+const addMemberError = ref('');
 const recipients = ref<number[]>([]);
 const everyone = computed(() => members.value.length > 0 && recipients.value.length === members.value.length);
 const memoryAudience = computed({
@@ -153,6 +163,18 @@ const albumOptions = computed(() => {
   }
   return [...names.values()];
 });
+const albumItems = computed(() => albumOptions.value.map(name => ({ value: name, label: name })));
+const newAlbumItem = { value: NEW_ALBUM, label: 'Add a new album…' };
+const memoryAlbums = computed(() => [{ value: '', label: 'Select or create an album' }, ...albumItems.value, newAlbumItem]);
+const managedAlbums = computed(() => [{ value: '', label: 'No album' }, ...albumItems.value, newAlbumItem]);
+const filterAlbums = computed(() => [
+  { value: '', label: 'All albums' }, { value: NO_ALBUM_FILTER, label: 'No album' }, ...albumItems.value,
+]);
+const filterKinds = [
+  { value: '', label: 'Photos & videos' },
+  { value: 'photo', label: 'Photos only' },
+  { value: 'video', label: 'Videos only' },
+];
 const orientation = ref('landscape');
 const status = ref('');
 const error = ref('');
@@ -200,12 +222,66 @@ async function unpair(member: { id: number; name: string }) {
   }
 }
 
-interface FamilyResponse { members: Member[] }
+interface FamilyResponse { members: Member[]; themes?: Theme[] }
 
 function applyFamily(data: FamilyResponse) {
   if (data.members) {
     members.value = data.members;
     if (!recipients.value.length) recipients.value = data.members.map(m => m.id);
+  }
+  if (data.themes) themes.value = data.themes;
+}
+
+function memberThemeColor(m: Member) {
+  return m.primary_color || themes.value.find(t => t.id === m.theme_id)?.primary_color || '#ccd4e0';
+}
+
+const activeMember = computed(() => members.value.find(m => m.id === selectedMember.value));
+
+async function openMember(id: number) {
+  selectedMember.value = id;
+  frameSettings.value = null;
+  try {
+    const response = await fetch(sitePath(`/api/admin/members/${id}/frame`));
+    if (response.ok) frameSettings.value = await response.json();
+  } catch { /* frame settings just won't show */ }
+}
+
+async function saveFrame() {
+  if (!selectedMember.value || !frameSettings.value || frameSaving.value) return;
+  frameSaving.value = true;
+  try {
+    const response = await fetch(sitePath(`/api/admin/members/${selectedMember.value}/frame`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(frameSettings.value),
+    });
+    if (response.ok) frameSettings.value = await response.json();
+  } catch { /* silent */ }
+  finally { frameSaving.value = false; }
+}
+
+async function addMember() {
+  const name = newMemberName.value.trim();
+  if (!name || addingMember.value) return;
+  addingMember.value = true;
+  addMemberError.value = '';
+  try {
+    const response = await fetch(sitePath('/api/admin/members'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || 'Could not add member.');
+    }
+    newMemberName.value = '';
+    await loadFamily();
+  } catch (failure) {
+    addMemberError.value = failure instanceof Error ? failure.message : 'Could not add member.';
+  } finally {
+    addingMember.value = false;
   }
 }
 
@@ -362,19 +438,13 @@ async function deleteMemories(targets: Entry[]) {
   if (failed) manageError.value = `Could not delete ${failed} of ${targets.length}. Try again.`;
   deleting.value = false;
 }
-async function changeAlbum(item: Entry, event: Event) {
-  const select = event.target as HTMLSelectElement;
-  let name = select.value;
-  if (name === NEW_ALBUM) name = (window.prompt('Name the new album') ?? '').trim();
-  const current = item.album.trim();
-  if (!name && select.value === NEW_ALBUM) {
-    select.value = current; // cancelled
-    return;
-  }
-  if (name.toLowerCase() === current.toLowerCase()) {
-    select.value = current;
-    return;
-  }
+function currentAlbum(item: Entry) {
+  return albumOptions.value.find(name => name.toLowerCase() === item.album.trim().toLowerCase()) ?? '';
+}
+
+async function changeAlbum(item: Entry, choice: string) {
+  const name = choice === NEW_ALBUM ? (window.prompt('Name the new album') ?? '').trim() : choice;
+  if ((!name && choice === NEW_ALBUM) || name.toLowerCase() === item.album.trim().toLowerCase()) return;
   manageError.value = '';
   try {
     const response = await fetch(sitePath(`/api/admin/photos/${item.id}/album`), {
@@ -384,7 +454,6 @@ async function changeAlbum(item: Entry, event: Event) {
     item.album = name;
   } catch {
     manageError.value = 'Could not change the album. Try again.';
-    select.value = current;
   }
 }
 
@@ -584,13 +653,8 @@ async function publish() {
         <label><strong>Caption</strong> <span class="admin-subtle">(optional)</span>
           <textarea v-model="caption" maxlength="240" rows="2" placeholder="Add a little context…" :disabled="saving" />
         </label>
-        <label><strong>Album</strong> <span class="admin-subtle">(optional)</span>
-          <select v-model="albumChoice" :disabled="saving">
-            <option value="">Select or create an album</option>
-            <option v-for="name in albumOptions" :key="name" :value="name">{{ name }}</option>
-            <option :value="NEW_ALBUM">Add a new album…</option>
-          </select>
-        </label>
+        <AdminDropdown v-model="albumChoice" label="Album (optional)" show-label
+          :options="memoryAlbums" :disabled="saving" />
         <label v-if="albumChoice === NEW_ALBUM"><strong>New album name</strong>
           <input v-model="newAlbum" required maxlength="100" placeholder="For example, Family adventures" :disabled="saving" />
         </label>
@@ -624,16 +688,8 @@ async function publish() {
           <div class="library-tools">
             <input v-model="search" type="search" aria-label="Search memories" placeholder="Search captions, albums, places…" />
             <div class="library-filters">
-              <select v-model="albumFilter" aria-label="Filter by album">
-                <option value="">All albums</option>
-                <option :value="NO_ALBUM_FILTER">No album</option>
-                <option v-for="name in albumOptions" :key="name" :value="name">{{ name }}</option>
-              </select>
-              <select v-model="kindFilter" aria-label="Filter by type">
-                <option value="">Photos &amp; videos</option>
-                <option value="photo">Photos only</option>
-                <option value="video">Videos only</option>
-              </select>
+              <AdminDropdown v-model="albumFilter" label="Filter by album" :options="filterAlbums" />
+              <AdminDropdown v-model="kindFilter" label="Filter by type" :options="filterKinds" />
             </div>
             <div class="library-bar">
               <span role="status">{{ rangeLabel }}</span>
@@ -661,14 +717,11 @@ async function publish() {
               <span v-else class="video-tile"><Video /></span>
               <div><strong>{{ item.caption }}</strong>
                 <p>{{ item.kind === 'video' ? 'Video · ' : '' }}{{ item.sender }} · {{ item.recipients.length === members.length ? 'Everyone' : item.recipients.map(r => r.name).join(', ') }}</p>
-                <label class="album-picker">Album
-                  <select :aria-label="`Album for ${item.caption}`" @change="changeAlbum(item, $event)">
-                    <option value="" :selected="!item.album.trim()">No album</option>
-                    <option v-for="name in albumOptions" :key="name" :value="name"
-                      :selected="name.toLowerCase() === item.album.trim().toLowerCase()">{{ name }}</option>
-                    <option :value="NEW_ALBUM">Add a new album…</option>
-                  </select>
-                </label>
+                <div class="album-picker">
+                  <span>Album</span>
+                  <AdminDropdown :label="`Album for ${item.caption}`" :model-value="currentAlbum(item)"
+                    :options="managedAlbums" @update:model-value="changeAlbum(item, $event)" />
+                </div>
                 <button v-if="!managing && editingLocation !== item.id" type="button" class="text-button"
                   :aria-label="`Edit location for ${item.caption}`" @click="editPlace(item)">
                   {{ item.location ? 'Edit location' : 'Add location' }}
@@ -696,17 +749,66 @@ async function publish() {
 
     <!-- Family profiles -->
     <template v-else-if="view === 'family'">
-      <button class="admin-back" type="button" @click="goBack"><ArrowLeft /> Back</button>
-      <h1>Family profiles</h1>
-      <p class="admin-subtitle">Manage family and tablet settings</p>
-      <div v-for="m in members" :key="m.id" class="family-member">
-        <h3>{{ m.name }}</h3>
-        <label>Display name <input :value="m.display_name" type="text" :placeholder="m.name" maxlength="40" @change="(e: Event) => { m.display_name = (e.target as HTMLInputElement).value; saveFamily({ memberId: String(m.id), displayName: m.display_name }); }" /></label>
-        <p class="admin-hint">Name used in the tablet greeting.</p>
-        <label>WhatsApp number <input :value="m.phone_number" type="tel" placeholder="+15551234567" inputmode="tel" maxlength="20" @change="(e: Event) => { m.phone_number = (e.target as HTMLInputElement).value; saveFamily({ memberId: String(m.id), phoneNumber: m.phone_number }); }" /></label>
-        <p class="admin-hint">Photos sent to {{ m.name }}'s phone via Send to Phone.</p>
-      </div>
-      <p v-if="familyStatus" class="admin-status" role="status">{{ familyStatus }}</p>
+      <button class="admin-back" type="button" @click="selectedMember ? (selectedMember = null) : goBack()"><ArrowLeft /> Back</button>
+      <template v-if="!selectedMember">
+        <h1>Family profiles</h1>
+        <p class="admin-subtitle">Manage family and tablet settings</p>
+        <div class="family-cards">
+          <button v-for="m in members" :key="m.id" type="button" class="family-card" @click="openMember(m.id)">
+            <span class="family-dot" :style="{ background: memberThemeColor(m) }"></span>
+            <span class="family-card-info">
+              <strong>{{ m.name }}</strong>
+              <small>{{ m.theme_name || themes.find(t => t.id === m.theme_id)?.name || 'No theme' }}</small>
+            </span>
+            <ArrowRight class="family-chevron" />
+          </button>
+        </div>
+        <form class="family-add" @submit.prevent="addMember">
+          <input v-model="newMemberName" type="text" placeholder="New member name" maxlength="40" :disabled="addingMember" />
+          <button class="admin-secondary" type="submit" :disabled="addingMember || !newMemberName.trim()">Add family member</button>
+        </form>
+        <p v-if="addMemberError" class="admin-error" role="alert">{{ addMemberError }}</p>
+      </template>
+
+      <template v-else-if="activeMember">
+        <h1>{{ activeMember.name }}</h1>
+        <p class="admin-subtitle">Profile and tablet settings</p>
+
+        <section class="admin-section">
+          <h2>Profile</h2>
+          <label>Display name <input :value="activeMember.display_name" type="text" :placeholder="activeMember.name" maxlength="40" @change="(e: Event) => { activeMember!.display_name = (e.target as HTMLInputElement).value; saveFamily({ memberId: String(activeMember!.id), displayName: activeMember!.display_name }); }" /></label>
+          <p class="admin-hint">Name used in the tablet greeting.</p>
+          <label>WhatsApp number <input :value="activeMember.phone_number" type="tel" placeholder="+15551234567" inputmode="tel" maxlength="20" @change="(e: Event) => { activeMember!.phone_number = (e.target as HTMLInputElement).value; saveFamily({ memberId: String(activeMember!.id), phoneNumber: activeMember!.phone_number }); }" /></label>
+          <p class="admin-hint">Photos sent to {{ activeMember.name }}'s phone via Send to Phone.</p>
+          <label>Theme
+            <select :value="activeMember.theme_id ?? ''" @change="(e: Event) => { const val = (e.target as HTMLSelectElement).value; saveFamily({ memberId: String(activeMember!.id), themeId: val || '' }); }">
+              <option value="">No theme</option>
+              <option v-for="t in themes" :key="t.id" :value="t.id">{{ t.name }}</option>
+            </select>
+          </label>
+        </section>
+
+        <section v-if="frameSettings" class="admin-section">
+          <h2>Photo frame</h2>
+          <label>Activate after (seconds) <input v-model.number="frameSettings.activate_after" type="number" min="30" max="3600" step="30" @change="saveFrame" /></label>
+          <label>Time per photo (seconds) <input v-model.number="frameSettings.time_per_photo" type="number" min="3" max="60" step="1" @change="saveFrame" /></label>
+          <label>Photo source
+            <select v-model="frameSettings.photo_source" @change="saveFrame">
+              <option value="all">All memories</option>
+              <option value="special">Special Memories only</option>
+            </select>
+          </label>
+          <label>Transition
+            <select v-model="frameSettings.transition" @change="saveFrame">
+              <option value="crossfade">Crossfade</option>
+              <option value="slide">Slide</option>
+              <option value="none">None</option>
+            </select>
+          </label>
+        </section>
+
+        <p v-if="familyStatus" class="admin-status" role="status">{{ familyStatus }}</p>
+      </template>
     </template>
 
     <!-- Update location -->

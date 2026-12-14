@@ -55,6 +55,21 @@ export function createSettingsController(settingsRepo, json, { callNumber = '' }
       return settingsRepo.removeMember(memberId) ? json(res, 200, {}) : json(res, 404, { error: 'Member not found.' });
     }
 
+    const frameMatch = url.pathname.match(/^\/api\/admin\/members\/(\d+)\/frame$/);
+    if (frameMatch && session.role === 'admin') {
+      const memberId = Number(frameMatch[1]);
+      if (req.method === 'GET') {
+        const frame = settingsRepo.getFrameSettings(memberId);
+        return frame ? json(res, 200, frame) : json(res, 404, { error: 'Member not found.' });
+      }
+      if (req.method === 'POST') {
+        const input = await readObject(req);
+        if (!input) return json(res, 400, { error: 'Invalid request.' });
+        const frame = settingsRepo.updateFrameSettings(memberId, input);
+        return json(res, 200, frame);
+      }
+    }
+
     return json(res, 404, { error: 'Page unavailable.' });
   };
 }
