@@ -8,7 +8,82 @@ import { isJpeg, videoMime } from '../media-types.mjs';
 export function createPhotoRepository(db, mediaDir) {
   mkdirSync(mediaDir, { recursive: true, mode: 0o700 });
 
+  const storeAlbum = db.prepare('INSERT OR IGNORE INTO albums (name_key, name) VALUES (?, ?)');
+  function rememberAlbum(name) {
+    if (name) storeAlbum.run(name.toLowerCase(), name);
+  }
+  for (const { name } of db.prepare(`
+    SELECT trim(album) AS name FROM photos WHERE trim(album) <> '' ORDER BY created, rowid
+  `).all()) rememberAlbum(name);
+
+
   return {
+    listAlbums() {
+      return db.prepare('SELECT name FROM albums ORDER BY rowid DESC').all().map(row => row.name);
+    },
+
+    createAlbum(name) {
+      rememberAlbum(name);
+      return db.prepare('SELECT name FROM albums WHERE name_key = ?').get(name.toLowerCase()).name;
+    },
+
+    listAlbumsWithCovers() {
+      return db.prepare(`
+        SELECT a.name,
+               COUNT(p.id) AS count,
+               (SELECT p2.id FROM photos p2
+                JOIN photo_recipients pr2 ON pr2.photo_id = p2.id
+                WHERE LOWER(TRIM(p2.album)) = a.name_key
+                ORDER BY p2.created DESC LIMIT 1) AS cover_id,
+               (SELECT CASE WHEN p3.thumb IS NOT NULL THEN 1 ELSE 0 END FROM photos p3
+                JOIN photo_recipients pr3 ON pr3.photo_id = p3.id
+                WHERE LOWER(TRIM(p3.album)) = a.name_key
+                ORDER BY p3.created DESC LIMIT 1) AS has_thumb
+        FROM albums a
+        LEFT JOIN photos p ON LOWER(TRIM(p.album)) = a.name_key
+        LEFT JOIN photo_recipients pr ON pr.photo_id = p.id
+        GROUP BY a.name_key
+        ORDER BY MAX(p.created) DESC, a.rowid DESC
+      `).all();
+    },
+
+    renameAlbum(oldName, newName) {
+      const trimmed = newName.trim().slice(0, 100);
+      if (!trimmed) return false;
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.prepare('UPDATE photos SET album = ? WHERE LOWER(TRIM(album)) = ?').run(trimmed, oldName.toLowerCase());
+        db.prepare('DELETE FROM albums WHERE name_key = ?').run(oldName.toLowerCase());
+        rememberAlbum(trimmed);
+        db.exec('COMMIT');
+        return true;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+
+    deleteAlbum(name, deletePhotos = false) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const key = name.toLowerCase();
+        if (deletePhotos) {
+          const ids = db.prepare('SELECT id FROM photos WHERE LOWER(TRIM(album)) = ?').all(key).map(r => r.id);
+          for (const id of ids) {
+            db.prepare('DELETE FROM photos WHERE id = ?').run(id);
+          }
+        } else {
+          db.prepare("UPDATE photos SET album = '' WHERE LOWER(TRIM(album)) = ?").run(key);
+        }
+        db.prepare('DELETE FROM albums WHERE name_key = ?').run(key);
+        db.exec('COMMIT');
+        return true;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+
     listForMember(memberId) {
       return db.prepare(`
         SELECT p.id, p.caption, p.sender, p.orientation, p.created, p.album, p.location,
@@ -60,6 +135,7 @@ export function createPhotoRepository(db, mediaDir) {
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'photo', ?, ?)`).run(
           id, mime, bytes, caption, sender, album, location, orientation, new Date().toISOString(), thumb, placeId,
         );
+        rememberAlbum(album);
         const ins = db.prepare('INSERT INTO photo_recipients (photo_id, member_id) VALUES (?, ?)');
         for (const memberId of recipientIds) ins.run(id, memberId);
         db.exec('COMMIT');
@@ -105,6 +181,7 @@ export function createPhotoRepository(db, mediaDir) {
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'video', ?)`).run(
           id, mime, Buffer.alloc(0), caption, sender, album, location, orientation, new Date().toISOString(), placeId,
         );
+        rememberAlbum(album);
         const ins = db.prepare('INSERT INTO photo_recipients (photo_id, member_id) VALUES (?, ?)');
         for (const memberId of recipientIds) ins.run(id, memberId);
         db.exec('COMMIT');
@@ -125,7 +202,17 @@ export function createPhotoRepository(db, mediaDir) {
     },
 
     changeAlbum(id, album) {
-      return db.prepare('UPDATE photos SET album = ? WHERE id = ?').run(album.trim().slice(0, 100), id).changes > 0;
+      const name = album.trim().slice(0, 100);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const changed = db.prepare('UPDATE photos SET album = ? WHERE id = ?').run(name, id).changes > 0;
+        if (changed) rememberAlbum(name);
+        db.exec('COMMIT');
+        return changed;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
     },
 
     setThumb(id, thumb) {

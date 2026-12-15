@@ -105,6 +105,47 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
     }
 
     // Admin routes
+    if (url.pathname === '/api/admin/albums') {
+      if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+      if (req.method === 'GET') {
+        const detail = url.searchParams.get('detail');
+        return json(res, 200, detail === 'covers' ? photoRepo.listAlbumsWithCovers() : photoRepo.listAlbums());
+      }
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method unavailable.' });
+      if (req.headers['x-bookers-upload'] !== '1' || !req.headers['content-type']?.startsWith('application/json')) {
+        return json(res, 400, { error: 'Use the admin album form.' });
+      }
+      const { readObject } = await import('../read-json.mjs');
+      const input = await readObject(req);
+      const name = typeof input?.name === 'string' ? input.name.trim() : '';
+      if (!name || name.length > 100 || ['__new__', '__none__', 'special memories'].includes(name.toLowerCase())) {
+        return json(res, 400, { error: 'Choose an album name up to 100 characters that is not reserved.' });
+      }
+      return json(res, 200, { name: photoRepo.createAlbum(name) });
+    }
+
+    const albumAction = url.pathname.match(/^\/api\/admin\/albums\/(.+)$/);
+    if (albumAction) {
+      if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+      const albumName = decodeURIComponent(albumAction[1]);
+      if (req.method === 'PUT') {
+        const { readObject } = await import('../read-json.mjs');
+        const input = await readObject(req);
+        const newName = typeof input?.name === 'string' ? input.name.trim() : '';
+        if (!newName || newName.length > 100 || ['__new__', '__none__', 'special memories'].includes(newName.toLowerCase())) {
+          return json(res, 400, { error: 'Choose an album name up to 100 characters that is not reserved.' });
+        }
+        return photoRepo.renameAlbum(albumName, newName)
+          ? json(res, 200, { name: newName }) : json(res, 404, { error: 'Album not found.' });
+      }
+      if (req.method === 'DELETE') {
+        const deletePhotos = url.searchParams.get('deletePhotos') === '1';
+        return photoRepo.deleteAlbum(albumName, deletePhotos)
+          ? json(res, 200, {}) : json(res, 404, { error: 'Album not found.' });
+      }
+      return json(res, 405, { error: 'Method unavailable.' });
+    }
+
     const adminThumb = url.pathname.match(/^\/api\/admin\/photos\/([a-f0-9-]{36})\/thumb$/);
     const adminAlbum = url.pathname.match(/^\/api\/admin\/photos\/([a-f0-9-]{36})\/album$/);
     const adminItem = url.pathname.match(/^\/api\/admin\/photos\/([a-f0-9-]{36})$/);

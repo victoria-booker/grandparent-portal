@@ -366,6 +366,37 @@
   color: #fff;
 }
 
+/* ---- Album management ---- */
+.album-grid { display: grid; gap: 12px; margin-top: 12px; }
+.album-card {
+  display: grid;
+  grid-template-columns: 80px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.album-cover {
+  width: 80px;
+  height: 64px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: #f0f4fa;
+  display: grid;
+  place-items: center;
+}
+.album-cover img { width: 100%; height: 100%; object-fit: cover; }
+.album-cover-empty { color: var(--muted); }
+.album-card-info { min-width: 0; }
+.album-card-info strong { display: block; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.album-card-info small { color: var(--muted); font-size: .875rem; }
+.album-card-actions { display: flex; flex-direction: column; gap: 4px; }
+.album-card-actions .danger { color: #c53030; }
+.delete-option { display: flex; align-items: center; gap: 8px; font-size: .95rem; cursor: pointer; }
+.delete-option input { width: 18px; height: 18px; accent-color: var(--blue); }
+
 /* ---- Family section ---- */
 .family-cards { display: grid; gap: 10px; margin-bottom: 20px; }
 .family-card {
@@ -616,5 +647,8 @@
 
 .place-trigger span { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .place-trigger svg { width: 20px; height: 20px; flex: none; }
-.place-dialog .place-results { max-height: 36dvh; overflow-y: auto; }
 .place-dialog .place-results button { min-height: 48px; }
+.place-dialog h3 { margin: 0; font-size: 1rem; }
+.place-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.place-search button { display: grid; place-items: center; min-width: 48px; min-height: 48px; padding: 0; }
+.place-search svg { width: 20px; height: 20px; }

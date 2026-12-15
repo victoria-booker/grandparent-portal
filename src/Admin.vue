@@ -31,11 +31,12 @@ const videoTypes = ['video/mp4', 'video/quicktime', 'video/webm'];
 const maxPhotoMb = 12;
 const maxVideoMb = 150;
 const NEW_ALBUM = '__new__';
-type AdminView = 'dashboard' | 'share' | 'note' | 'manage' | 'family' | 'location' | 'tablets';
+type AdminView = 'dashboard' | 'share' | 'note' | 'manage' | 'albums' | 'family' | 'location' | 'tablets';
 function viewFromPath(path: string): AdminView {
   if (path.startsWith('/admin/share')) return 'share';
   if (path.startsWith('/admin/note')) return 'note';
   if (path.startsWith('/admin/manage')) return 'manage';
+  if (path.startsWith('/admin/albums')) return 'albums';
   if (path.startsWith('/admin/family')) return 'family';
   if (path.startsWith('/admin/location')) return 'location';
   if (path.startsWith('/admin/tablets')) return 'tablets';
@@ -129,6 +130,94 @@ async function createAlbum() {
     albumSaving.value = false;
   }
 }
+interface AlbumCard { name: string; count: number; cover_id: string | null; has_thumb: number }
+const albumCards = ref<AlbumCard[]>([]);
+const albumsLoading = ref(false);
+const albumsError = ref('');
+const albumsNote = ref('');
+const renamingAlbum = ref<string | null>(null);
+const renameValue = ref('');
+const renameDialog = ref<HTMLDialogElement>();
+const renameSaving = ref(false);
+const renameError = ref('');
+const deleteDialog = ref<HTMLDialogElement>();
+const deletingAlbumName = ref('');
+const deleteWithPhotos = ref(false);
+const deleteSaving = ref(false);
+
+async function loadAlbumCards() {
+  albumsLoading.value = true;
+  albumsError.value = '';
+  try {
+    const response = await fetch(sitePath('/api/admin/albums?detail=covers'));
+    if (!response.ok) throw new Error();
+    albumCards.value = await response.json();
+  } catch {
+    albumsError.value = 'Could not load albums.';
+  } finally {
+    albumsLoading.value = false;
+  }
+}
+
+function openRenameAlbum(name: string) {
+  renamingAlbum.value = name;
+  renameValue.value = name;
+  renameError.value = '';
+  renameDialog.value?.showModal();
+}
+
+async function renameAlbum() {
+  if (renameSaving.value || !renamingAlbum.value || !renameValue.value.trim()) return;
+  renameSaving.value = true;
+  renameError.value = '';
+  try {
+    const response = await fetch(sitePath(`/api/admin/albums/${encodeURIComponent(renamingAlbum.value)}`), {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: renameValue.value.trim() }),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || 'Could not rename album.');
+    }
+    renameDialog.value?.close();
+    albumsNote.value = `Renamed to "${renameValue.value.trim()}".`;
+    await Promise.all([loadAlbumCards(), loadLibrary()]);
+    savedAlbums.value = albumCards.value.map(a => a.name);
+  } catch (failure) {
+    renameError.value = failure instanceof Error ? failure.message : 'Could not rename album.';
+  } finally {
+    renameSaving.value = false;
+  }
+}
+
+function openDeleteAlbum(name: string) {
+  deletingAlbumName.value = name;
+  deleteWithPhotos.value = false;
+  deleteDialog.value?.showModal();
+}
+
+async function confirmDeleteAlbum() {
+  if (deleteSaving.value || !deletingAlbumName.value) return;
+  deleteSaving.value = true;
+  try {
+    const params = deleteWithPhotos.value ? '?deletePhotos=1' : '';
+    const response = await fetch(sitePath(`/api/admin/albums/${encodeURIComponent(deletingAlbumName.value)}${params}`), { method: 'DELETE' });
+    if (!response.ok) throw new Error();
+    deleteDialog.value?.close();
+    albumsNote.value = deleteWithPhotos.value
+      ? `Deleted "${deletingAlbumName.value}" and all its photos.`
+      : `Removed "${deletingAlbumName.value}" album. Photos moved to uncategorized.`;
+    await Promise.all([loadAlbumCards(), loadLibrary()]);
+    savedAlbums.value = albumCards.value.map(a => a.name);
+  } catch {
+    albumsNote.value = 'Could not delete the album. Try again.';
+  } finally {
+    deleteSaving.value = false;
+  }
+}
+
+watch(view, v => { if (v === 'albums') void loadAlbumCards(); });
+
 const place = ref('');
 const uploadPlace = ref<SavedPlace | null>(null);
 const uploadPlaceBusy = ref(false);
@@ -163,7 +252,7 @@ async function saveCurrentPlace(clear = false) {
     });
     currentPlace.value = result.current;
     currentPlaceQuery.value = result.current?.label ?? '';
-    currentPlaceStatus.value = clear ? 'Using the default family location.' : 'Family location updated.';
+    currentPlaceStatus.value = clear ? 'Location reset to the trip schedule.' : 'Family location updated.';
   } catch (failure) {
     currentPlaceStatus.value = (failure as Error).message;
   } finally {
@@ -694,8 +783,9 @@ async function publish() {
         </button>
       </div>
       <div class="dash-grid">
+        <button class="dash-card-small" type="button" @click="navigate('manage')">Manage memories</button>
+        <button class="dash-card-small" type="button" @click="navigate('albums')">Manage albums</button>
         <button class="dash-card-small" type="button" @click="navigate('location')">Update location</button>
-        <button class="dash-card-small" type="button" @click="navigate('manage')">Manage albums</button>
         <button class="dash-card-small" type="button" @click="navigate('family')">Family profiles</button>
         <button class="dash-card-small" type="button" @click="navigate('tablets')">Tablet settings</button>
       </div>
@@ -808,6 +898,34 @@ async function publish() {
       </section>
     </template>
 
+    <!-- Manage albums -->
+    <template v-else-if="view === 'albums'">
+      <button class="admin-back" type="button" @click="goBack"><ArrowLeft /> Back</button>
+      <h1>Manage albums</h1>
+      <p class="admin-subtitle">Create, rename and organize your albums.</p>
+      <button class="admin-secondary" type="button" @click="openAlbumDialog()">New album</button>
+      <p v-if="albumsNote" class="admin-status" role="status">{{ albumsNote }}</p>
+      <p v-if="albumsError" class="admin-error" role="alert">{{ albumsError }}</p>
+      <p v-if="!albumCards.length && !albumsLoading && !albumsError" class="admin-subtle">No albums yet. Create one above or add an album when sharing a memory.</p>
+      <div v-else class="album-grid">
+        <div v-for="album in albumCards" :key="album.name" class="album-card">
+          <div class="album-cover">
+            <img v-if="album.cover_id && album.has_thumb" :src="sitePath(`/api/photos/${album.cover_id}/thumb?memberId=0`)" alt="" loading="lazy" />
+            <img v-else-if="album.cover_id" :src="sitePath(`/api/photos/${album.cover_id}?memberId=0`)" alt="" loading="lazy" />
+            <span v-else class="album-cover-empty"><Images /></span>
+          </div>
+          <div class="album-card-info">
+            <strong>{{ album.name }}</strong>
+            <small>{{ album.count }} {{ album.count === 1 ? 'memory' : 'memories' }}</small>
+          </div>
+          <div class="album-card-actions">
+            <button type="button" class="text-button" @click="openRenameAlbum(album.name)">Rename</button>
+            <button type="button" class="text-button danger" @click="openDeleteAlbum(album.name)">Delete</button>
+          </div>
+        </div>
+      </div>
+    </template>
+
     <!-- Family profiles -->
     <template v-else-if="view === 'family'">
       <button class="admin-back" type="button" @click="selectedMember ? (selectedMember = null) : goBack()"><ArrowLeft /> Back</button>
@@ -877,8 +995,8 @@ async function publish() {
         <PlacePicker v-model:query="currentPlaceQuery" v-model:place="currentPlace" v-model:busy="currentPlaceBusy"
           :disabled="currentPlaceSaving" require-place label="Current city or region" />
         <div class="place-actions">
-          <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy || !currentPlace" @click="saveCurrentPlace()">Save family location</button>
-          <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy" @click="saveCurrentPlace(true)">Use default</button>
+          <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy || !currentPlace" @click="saveCurrentPlace()">Update location</button>
+          <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy" @click="saveCurrentPlace(true)">Clear</button>
         </div>
         <p v-if="currentPlaceStatus" role="status">{{ currentPlaceStatus }}</p>
       </div>
@@ -949,6 +1067,41 @@ async function publish() {
         <code class="pair-code-value">{{ pairCode }}</code>
         <p>Enter this on the tablet within 15 minutes.</p>
         <button type="button" class="admin-primary" @click="pairDialog?.close()">Done</button>
+      </div>
+    </dialog>
+
+    <!-- Rename album dialog -->
+    <dialog ref="renameDialog" class="admin-dialog" @cancel="renameSaving && $event.preventDefault()">
+      <form class="dialog-body" @submit.prevent="renameAlbum">
+        <h2>Rename album</h2>
+        <label>Album name
+          <input v-model="renameValue" required maxlength="100" :disabled="renameSaving" autofocus />
+        </label>
+        <p v-if="renameError" class="admin-error" role="alert">{{ renameError }}</p>
+        <div class="dialog-actions">
+          <button class="admin-secondary" type="button" :disabled="renameSaving" @click="renameDialog?.close()">Cancel</button>
+          <button class="admin-primary" type="submit" :disabled="renameSaving || !renameValue.trim()">
+            {{ renameSaving ? 'Renaming…' : 'Rename' }}
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Delete album dialog -->
+    <dialog ref="deleteDialog" class="admin-dialog" @click.self="!deleteSaving && deleteDialog?.close()">
+      <div class="dialog-body">
+        <h2>Delete "{{ deletingAlbumName }}"?</h2>
+        <label class="delete-option">
+          <input v-model="deleteWithPhotos" type="checkbox" :disabled="deleteSaving" />
+          Also delete all photos and videos in this album
+        </label>
+        <p class="admin-hint">{{ deleteWithPhotos ? 'All memories in this album will be permanently deleted.' : 'Photos and videos will be moved to uncategorized.' }}</p>
+        <div class="dialog-actions">
+          <button class="admin-secondary" type="button" :disabled="deleteSaving" @click="deleteDialog?.close()">Cancel</button>
+          <button class="admin-primary danger" type="button" :disabled="deleteSaving" @click="confirmDeleteAlbum">
+            {{ deleteSaving ? 'Deleting…' : 'Delete album' }}
+          </button>
+        </div>
       </div>
     </dialog>
   </main>
