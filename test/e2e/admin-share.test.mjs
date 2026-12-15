@@ -47,7 +47,7 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
     if (clips) rmSync(clips, { recursive: true, force: true });
   });
 
-  const options = () => admin.ev(`[...document.querySelectorAll('.share-form select option')].map(o => o.textContent.trim())`);
+  const options = () => admin.ev(`[...document.querySelectorAll('.share-form [aria-label="Album (optional)"].admin-dropdown-options button')].map(o => o.textContent.trim())`);
   // The album list loads in the background after the page appears, so wait for it.
   const expectOptions = async expected => {
     await waitFor(async () => JSON.stringify(await options()) === JSON.stringify(expected),
@@ -79,12 +79,41 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
     await admin.chooseFile(file);
     await finishedChecking();
     await admin.fill('Caption', caption);
-    await admin.fill('Album', album ?? '');
-    if (newAlbum) await admin.fill('New album name', newAlbum);
+    if (album) {
+      await admin.click('Album (optional)');
+      await admin.click(album === '__new__' ? 'Add a new album…' : album);
+    }
+    if (newAlbum) {
+      await admin.fill('Album name', newAlbum);
+      await admin.click('Create album');
+      await admin.waitForText(newAlbum);
+    }
     await admin.click('Share memory');
     await admin.waitForText('Memory shared with', 30000);
   }
   const find = async caption => (await listAdmin(app, cookie)).find(item => item.caption === caption);
+
+  it('applies the selected theme to the admin preview and the paired tablet', async () => {
+    await admin.goto(`${app.url}/admin/family`, 'Family profiles');
+    await admin.click('Granny V');
+    await admin.waitForText('Profile and tablet settings');
+    const green = await admin.ev(`[...document.querySelectorAll('select option')].find(option => option.text === 'Green').value`);
+    await admin.fill('Theme', green);
+    await admin.waitForText('Saved.');
+    const preview = await browser.newPage({ viewport: viewports.tablet, cookie });
+    await preview.goto(app.url + '/?memberId=1', 'Life by the Bookers');
+    const tablet = await browser.newPage({ viewport: viewports.tablet, cookie: await pairTablet(app, cookie, 1) });
+    await tablet.goto(app.url, 'Life by the Bookers');
+    for (const page of [preview, tablet]) {
+      await waitFor(() => page.ev(`document.querySelector('.dashboard.family-theme')?.style.getPropertyValue('--family-primary') === '#3a7d44'`),
+        { message: 'the saved Green theme' });
+    }
+    await admin.fill('Theme', '');
+    await waitFor(async () => {
+      const latest = await (await fetch(app.url + '/api/admin/settings', { headers: { cookie } })).json();
+      return latest.members.find(member => member.id === 1).theme_id === null;
+    }, { message: 'the theme to be cleared' });
+  });
 
   it('gives photos shared before thumbnails existed a thumbnail automatically', async () => {
     await admin.goto(`${app.url}/admin/manage`, 'Manage memories');
@@ -97,11 +126,13 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
     await expectOptions(['Select or create an album', 'Old album', 'Add a new album…']);
   });
 
-  it('only shows the name box when adding a new album, and requires a name', async () => {
-    assert.ok(!(await admin.text()).includes('New album name'));
-    await admin.fill('Album', '__new__');
-    await admin.waitForText('New album name');
-    assert.equal(await admin.ev(`document.querySelector('input[maxlength="100"][required]') !== null`), true);
+  it('opens a dialog for a new album and allows cancellation', async () => {
+    await admin.click('Album (optional)');
+    await admin.click('Add a new album…');
+    await admin.waitForText('Album name');
+    assert.equal(await admin.ev(`document.querySelector('dialog[open] button[type="submit"]').disabled`), true);
+    await admin.ev(`document.querySelector('dialog[open] button[type="button"]').click()`);
+    assert.equal(await admin.ev(`Boolean(document.querySelector('dialog[open]'))`), false);
   });
 
   it('shares a photo into a brand-new album, with a small thumbnail made in the browser', async () => {
@@ -115,6 +146,15 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
   it('lists the new album once, most recent first', async () => {
     await admin.goto(`${app.url}/admin/share`, 'Share a memory');
     await expectOptions(['Select or create an album', 'Pool days', 'Old album', 'Add a new album…']);
+  });
+
+  it('creates an empty album from Manage albums and keeps it after navigating away', async () => {
+    await admin.goto(`${app.url}/admin/albums`, 'Manage albums');
+    await admin.click('New album');
+    await admin.fill('Album name', 'Upcoming trip');
+    await admin.click('Create album');
+    await admin.goto(`${app.url}/admin/share`, 'Share a memory');
+    await expectOptions(['Select or create an album', 'Pool days', 'Old album', 'Upcoming trip', 'Add a new album…']);
   });
 
   it('shares a video into an existing album with a poster frame', { skip: skipVideo }, async () => {
