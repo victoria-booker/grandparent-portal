@@ -130,8 +130,8 @@ figcaption {
 }
 figcaption strong, .location-info > strong:not(.clock) { font-size: 1.17em; }
 figcaption span { display: block; margin-top: .43em; color: var(--muted); }
-.location { display: grid; grid-template-columns: 1fr 1fr; background: var(--panel); }
-.location img { border-radius: inherit; object-fit: cover; }
+.location { display: grid; grid-template-rows: minmax(0, 1fr) auto; background: var(--panel); }
+.location img { border-radius: inherit; object-fit: cover; min-height: 0; }
 .night .location img { filter: brightness(.45) saturate(.8); }
 .location-info { display: grid; align-content: center; justify-items: start; gap: .51em; padding: calc(1.38 * var(--u)); }
 .location-info .clock { font-size: 2.4em; line-height: 1; }
@@ -191,6 +191,7 @@ dialog button { border-radius: .5em; background: var(--action); color: white; pa
   .dashboard > main { grid-template-rows: auto auto auto; }
   .feature-row { grid-template-columns: 1fr; }
   .hero-photo { height: 55vw; }
+  .location { grid-template-rows: auto; grid-template-columns: 1fr 1fr; }
   .location img { aspect-ratio: 1.6; }
   .photos button { aspect-ratio: 1.8; }
 }
