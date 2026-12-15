@@ -107,7 +107,7 @@ test('YCloud sends a regular photo and alert when the window is open', async t =
       }
       assert.equal(url, 'https://api.ycloud.com/v2/whatsapp/messages/sendDirectly');
       calls.push(JSON.parse(options.body));
-      return Response.json({ id: 'accepted', status: 'accepted' });
+      return Response.json({ id: 'accepted', status: 'delivered' });
     },
   });
 
@@ -160,4 +160,30 @@ test('YCloud falls back only on a confirmed closed messaging window', async t =>
       }
     }
   }
+});
+
+test('YCloud uses the photo template when an accepted image later fails with 131047', async t => {
+  const db = database(t);
+  const messages = [];
+  const route = phoneDelivery({
+    ...config,
+    alertMemberId: undefined,
+    ycloudApiKey: 'test-key',
+    ycloudSender: '+12025550199',
+    request: async (url, options) => {
+      if (url.endsWith('/upload')) return Response.json({ id: 'media-id' });
+      if (options.method === 'GET') {
+        assert.ok(url.endsWith('/messages/initial-photo'));
+        return Response.json({ status: 'failed', errorCode: '131047' });
+      }
+      const message = JSON.parse(options.body);
+      messages.push(message.type);
+      return message.type === 'image'
+        ? Response.json({ id: 'initial-photo', status: 'accepted' })
+        : Response.json({ id: 'fallback-photo', status: 'accepted' });
+    },
+  });
+  const response = await send(db, route, 1, { memberId: 1, image: 'villa' });
+  assert.equal(response.status, 200);
+  assert.deepEqual(messages, ['image', 'template']);
 });

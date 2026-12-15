@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { photoMime } from './media-types.mjs';
 
 async function photoUploadForm(photoBlob) {
@@ -54,13 +55,41 @@ export async function sendYCloudMessage({ apiKey, from, recipient, templateName,
       const reportedStatus = ['accepted', 'sent', 'delivered', 'read', 'failed'].includes(status) ? status : 'unknown';
       console.info(`Send to Phone YCloud response: message type ${message.type}, status ${reportedStatus}, message ID ${result.id}`);
     }
-    if (typeof result.id !== 'string' || !result.id || status === 'failed') {
+    if (typeof result.id !== 'string' || !result.id) {
       throw new Error('YCloud did not confirm acceptance of the message.');
     }
+    if (status === 'failed') {
+      throw Object.assign(new Error('YCloud reported a failed message.'), {
+        whatsAppCode: String(result.errorCode ?? ''),
+      });
+    }
+    return { id: result.id, status };
   }
 
   try {
-    await send(serviceMessage);
+    const { id, status } = await send(serviceMessage);
+    if (status === 'accepted' || status === 'sent') {
+      // Acceptance can precede a WhatsApp rejection. Only retry after a confirmed failure.
+      for (const waitMs of [0, 750, 1500]) {
+        if (waitMs) await delay(waitMs);
+        let result;
+        try {
+          const response = await request(`https://api.ycloud.com/v2/whatsapp/messages/${encodeURIComponent(id)}`, {
+            method: 'GET', headers: { 'X-API-Key': apiKey }, signal: AbortSignal.timeout(1000),
+          });
+          if (!response.ok) continue;
+          result = await response.json();
+        } catch {
+          continue;
+        }
+        if (result?.status === 'delivered' || result?.status === 'read') break;
+        if (result?.status === 'failed') {
+          const code = String(result.errorCode ?? '');
+          if (/^\d{1,12}$/.test(code)) console.warn(`Send to Phone YCloud delivery failed: WhatsApp code ${code}`);
+          throw Object.assign(new Error('YCloud reported a failed message.'), { whatsAppCode: code });
+        }
+      }
+    }
   } catch (error) {
     // Only a definitive rejection for a closed window can safely trigger a billable resend.
     if (error.whatsAppCode !== '131047') throw error;
