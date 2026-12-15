@@ -549,10 +549,12 @@ function callZ() {
   }
 }
 
+let settingsRefreshCount = 0;
 function refreshDashboard() {
   void refreshFamilyPhotos();
   void refreshMailbox();
   void loadPhoneDelivery();
+  if (++settingsRefreshCount % 3 === 0) void loadSettings();
 }
 
 function showNotice(title: typeof notice.value) {
