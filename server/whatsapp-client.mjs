@@ -49,7 +49,12 @@ export async function sendYCloudMessage({ apiKey, from, recipient, templateName,
     const result = await post('/messages/sendDirectly', JSON.stringify({
       from, to: '+' + recipient.replace(/^\+/, ''), ...message,
     }), { 'Content-Type': 'application/json' }, message.type);
-    if (typeof result.id !== 'string' || !result.id || result.status?.toLowerCase() === 'failed') {
+    const status = typeof result.status === 'string' ? result.status.toLowerCase() : '';
+    if (typeof result.id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(result.id)) {
+      const reportedStatus = ['accepted', 'sent', 'delivered', 'read', 'failed'].includes(status) ? status : 'unknown';
+      console.info(`Send to Phone YCloud response: message type ${message.type}, status ${reportedStatus}, message ID ${result.id}`);
+    }
+    if (typeof result.id !== 'string' || !result.id || status === 'failed') {
       throw new Error('YCloud did not confirm acceptance of the message.');
     }
   }
