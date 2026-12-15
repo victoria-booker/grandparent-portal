@@ -139,7 +139,8 @@ async function handleApi(req, res) {
       return true;
     }
     if (url.pathname.startsWith('/api/photos') || url.pathname.startsWith('/api/admin/photos') ||
-        ['/api/admin/videos', '/api/admin/albums'].includes(url.pathname)) {
+        url.pathname === '/api/admin/videos' ||
+        url.pathname === '/api/admin/albums' || url.pathname.match(/^\/api\/admin\/albums\/\d+$/)) {
       await photoCtrl(req, res, url, session);
       return true;
     }

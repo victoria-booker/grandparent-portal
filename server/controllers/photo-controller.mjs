@@ -121,13 +121,14 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
       if (!name || name.length > 100 || ['__new__', '__none__', 'special memories'].includes(name.toLowerCase())) {
         return json(res, 400, { error: 'Choose an album name up to 100 characters that is not reserved.' });
       }
-      return json(res, 200, { name: photoRepo.createAlbum(name) });
+      const album = photoRepo.createAlbum(name);
+      return json(res, 200, album);
     }
 
-    const albumAction = url.pathname.match(/^\/api\/admin\/albums\/(.+)$/);
+    const albumAction = url.pathname.match(/^\/api\/admin\/albums\/(\d+)$/);
     if (albumAction) {
       if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
-      const albumName = decodeURIComponent(albumAction[1]);
+      const albumId = Number(albumAction[1]);
       if (req.method === 'PUT') {
         const { readObject } = await import('../read-json.mjs');
         const input = await readObject(req);
@@ -135,12 +136,12 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
         if (!newName || newName.length > 100 || ['__new__', '__none__', 'special memories'].includes(newName.toLowerCase())) {
           return json(res, 400, { error: 'Choose an album name up to 100 characters that is not reserved.' });
         }
-        return photoRepo.renameAlbum(albumName, newName)
+        return photoRepo.renameAlbum(albumId, newName)
           ? json(res, 200, { name: newName }) : json(res, 404, { error: 'Album not found.' });
       }
       if (req.method === 'DELETE') {
         const deletePhotos = url.searchParams.get('deletePhotos') === '1';
-        return photoRepo.deleteAlbum(albumName, deletePhotos)
+        return photoRepo.deleteAlbum(albumId, deletePhotos)
           ? json(res, 200, {}) : json(res, 404, { error: 'Album not found.' });
       }
       return json(res, 405, { error: 'Method unavailable.' });
@@ -157,6 +158,14 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
     if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
 
     if (adminItem) {
+      if (req.method === 'GET') {
+        const row = photoRepo.getPhoto(adminItem[1]);
+        if (!row) return json(res, 404, { error: 'Photo unavailable.' });
+        if (row.kind === 'video') return photoRepo.sendVideo(req, res, adminItem[1], row.mime);
+        res.writeHead(200, { 'Content-Type': row.mime, 'Content-Length': row.bytes.length,
+          'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+        return res.end(row.bytes);
+      }
       if (req.method !== 'DELETE') return json(res, 405, { error: 'Method unavailable.' });
       if (req.headers['x-bookers-upload'] !== '1') return json(res, 415, { error: 'Delete memories from the admin page.' });
       return (await photoRepo.deletePhoto(adminItem[1]))
@@ -171,6 +180,13 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
         ? json(res, 200, {}) : json(res, 404, { error: 'Memory not found.' });
     }
     if (adminThumb) {
+      if (req.method === 'GET') {
+        const row = photoRepo.getThumb(adminThumb[1]);
+        if (!row) return json(res, 404, { error: 'Thumbnail unavailable.' });
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': row.thumb.length,
+          'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+        return res.end(row.thumb);
+      }
       if (req.method !== 'POST') return json(res, 405, { error: 'Method unavailable.' });
       return receiveThumb(req, res, adminThumb[1]);
     }

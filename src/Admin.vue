@@ -116,7 +116,7 @@ async function createAlbum() {
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Could not create the album.');
-    const name: string = result.name;
+    const name: string = result.name ?? result;
     if (!savedAlbums.value.includes(name)) savedAlbums.value.unshift(name);
     if (albumTarget === 'share') albumChoice.value = name;
     else if (albumTarget) await changeAlbum(albumTarget, name);
@@ -132,17 +132,19 @@ async function createAlbum() {
     albumSaving.value = false;
   }
 }
-interface AlbumCard { name: string; count: number; cover_id: string | null; has_thumb: number }
+interface AlbumCard { id: number; name: string; count: number; cover_id: string | null; has_thumb: number }
 const albumCards = ref<AlbumCard[]>([]);
 const albumsLoading = ref(false);
 const albumsError = ref('');
 const albumsNote = ref('');
-const renamingAlbum = ref<string | null>(null);
+const renamingAlbumId = ref<number | null>(null);
+const renamingAlbumName = ref('');
 const renameValue = ref('');
 const renameDialog = ref<HTMLDialogElement>();
 const renameSaving = ref(false);
 const renameError = ref('');
 const deleteDialog = ref<HTMLDialogElement>();
+const deletingAlbumId = ref<number | null>(null);
 const deletingAlbumName = ref('');
 const deleteWithPhotos = ref(false);
 const deleteSaving = ref(false);
@@ -161,19 +163,20 @@ async function loadAlbumCards() {
   }
 }
 
-function openRenameAlbum(name: string) {
-  renamingAlbum.value = name;
-  renameValue.value = name;
+function openRenameAlbum(album: AlbumCard) {
+  renamingAlbumId.value = album.id;
+  renamingAlbumName.value = album.name;
+  renameValue.value = album.name;
   renameError.value = '';
   renameDialog.value?.showModal();
 }
 
 async function renameAlbum() {
-  if (renameSaving.value || !renamingAlbum.value || !renameValue.value.trim()) return;
+  if (renameSaving.value || !renamingAlbumId.value || !renameValue.value.trim()) return;
   renameSaving.value = true;
   renameError.value = '';
   try {
-    const response = await fetch(sitePath(`/api/admin/albums/${encodeURIComponent(renamingAlbum.value)}`), {
+    const response = await fetch(sitePath(`/api/admin/albums/${renamingAlbumId.value}`), {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: renameValue.value.trim() }),
     });
@@ -192,18 +195,19 @@ async function renameAlbum() {
   }
 }
 
-function openDeleteAlbum(name: string) {
-  deletingAlbumName.value = name;
+function openDeleteAlbum(album: AlbumCard) {
+  deletingAlbumId.value = album.id;
+  deletingAlbumName.value = album.name;
   deleteWithPhotos.value = false;
   deleteDialog.value?.showModal();
 }
 
 async function confirmDeleteAlbum() {
-  if (deleteSaving.value || !deletingAlbumName.value) return;
+  if (deleteSaving.value || !deletingAlbumId.value) return;
   deleteSaving.value = true;
   try {
     const params = deleteWithPhotos.value ? '?deletePhotos=1' : '';
-    const response = await fetch(sitePath(`/api/admin/albums/${encodeURIComponent(deletingAlbumName.value)}${params}`), { method: 'DELETE' });
+    const response = await fetch(sitePath(`/api/admin/albums/${deletingAlbumId.value}${params}`), { method: 'DELETE' });
     if (!response.ok) throw new Error();
     deleteDialog.value?.close();
     albumsNote.value = deleteWithPhotos.value
@@ -636,7 +640,7 @@ async function backfillThumbnails() {
     for (const item of [...items.value]) {
       if (item.has_thumb || item.kind === 'video') continue;
       try {
-        const response = await fetch(sitePath(`/api/photos/${item.id}?memberId=${item.recipients[0]?.id ?? 0}`));
+        const response = await fetch(sitePath(`/api/admin/photos/${item.id}`));
         if (!response.ok) continue;
         const bitmap = await createImageBitmap(await response.blob());
         const thumb = await drawThumb(bitmap, bitmap.width, bitmap.height);
@@ -665,8 +669,8 @@ async function loadLibrary() {
 }
 onMounted(async () => {
   const albums = fetch(sitePath('/api/admin/albums'))
-    .then(response => response.ok ? response.json() as Promise<string[]> : [])
-    .then(names => { savedAlbums.value = [...new Set([...savedAlbums.value, ...names])]; })
+    .then(response => response.ok ? response.json() as Promise<{ id: number; name: string }[]> : [])
+    .then(list => { const names = list.map(a => a.name); savedAlbums.value = [...new Set([...savedAlbums.value, ...names])]; })
     .catch(() => { /* Existing memory albums remain available. */ });
   await Promise.all([loadLibrary(), albums]);
   void backfillThumbnails();
@@ -886,7 +890,7 @@ async function publish() {
               <input v-if="managing" type="checkbox" class="pick" :aria-label="`Select ${item.caption}`"
                 :checked="selection.includes(item.id)" @change="toggleSelected(item.id)" />
               <img v-if="item.has_thumb || item.kind === 'photo'" alt="" loading="lazy"
-                :src="sitePath(item.has_thumb ? `/api/photos/${item.id}/thumb?memberId=${item.recipients[0]?.id ?? 0}` : `/api/photos/${item.id}?memberId=${item.recipients[0]?.id ?? 0}`)" />
+                :src="sitePath(item.has_thumb ? `/api/admin/photos/${item.id}/thumb` : `/api/admin/photos/${item.id}`)" />
               <span v-else class="video-tile"><Video /></span>
               <div><strong>{{ item.caption }}</strong>
                 <p>{{ item.kind === 'video' ? 'Video · ' : '' }}{{ item.sender }} · {{ item.recipients.length === members.length ? 'Everyone' : item.recipients.map(r => r.name).join(', ') }}</p>
@@ -930,10 +934,10 @@ async function publish() {
       <p v-if="albumsError" class="admin-error" role="alert">{{ albumsError }}</p>
       <p v-if="!albumCards.length && !albumsLoading && !albumsError" class="admin-subtle">No albums yet. Create one above or add an album when sharing a memory.</p>
       <div v-else class="album-grid">
-        <div v-for="album in albumCards" :key="album.name" class="album-card">
+        <div v-for="album in albumCards" :key="album.id" class="album-card">
           <div class="album-cover">
-            <img v-if="album.cover_id && album.has_thumb" :src="sitePath(`/api/photos/${album.cover_id}/thumb?memberId=0`)" alt="" loading="lazy" />
-            <img v-else-if="album.cover_id" :src="sitePath(`/api/photos/${album.cover_id}?memberId=0`)" alt="" loading="lazy" />
+            <img v-if="album.cover_id && album.has_thumb" :src="sitePath(`/api/admin/photos/${album.cover_id}/thumb`)" alt="" loading="lazy" />
+            <img v-else-if="album.cover_id" :src="sitePath(`/api/admin/photos/${album.cover_id}`)" alt="" loading="lazy" />
             <span v-else class="album-cover-empty"><Images /></span>
           </div>
           <div class="album-card-info">
@@ -941,8 +945,8 @@ async function publish() {
             <small>{{ album.count }} {{ album.count === 1 ? 'memory' : 'memories' }}</small>
           </div>
           <div class="album-card-actions">
-            <button type="button" class="text-button" @click="openRenameAlbum(album.name)">Rename</button>
-            <button type="button" class="text-button danger" @click="openDeleteAlbum(album.name)">Delete</button>
+            <button type="button" class="text-button" @click="openRenameAlbum(album)">Rename</button>
+            <button type="button" class="text-button danger" @click="openDeleteAlbum(album)">Delete</button>
           </div>
         </div>
       </div>

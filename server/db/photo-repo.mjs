@@ -12,24 +12,24 @@ export function createPhotoRepository(db, mediaDir) {
   function rememberAlbum(name) {
     if (name) storeAlbum.run(name.toLowerCase(), name);
   }
-  for (const { name } of db.prepare(`
-    SELECT trim(album) AS name FROM photos WHERE trim(album) <> '' ORDER BY created, rowid
-  `).all()) rememberAlbum(name);
-
 
   return {
     listAlbums() {
-      return db.prepare('SELECT name FROM albums ORDER BY rowid DESC').all().map(row => row.name);
+      return db.prepare('SELECT id, name FROM albums ORDER BY id DESC').all();
     },
 
     createAlbum(name) {
       rememberAlbum(name);
-      return db.prepare('SELECT name FROM albums WHERE name_key = ?').get(name.toLowerCase()).name;
+      return db.prepare('SELECT id, name FROM albums WHERE name_key = ?').get(name.toLowerCase());
+    },
+
+    getAlbum(id) {
+      return db.prepare('SELECT id, name, name_key FROM albums WHERE id = ?').get(id);
     },
 
     listAlbumsWithCovers() {
       return db.prepare(`
-        SELECT a.name,
+        SELECT a.id, a.name,
                COUNT(p.id) AS count,
                (SELECT p2.id FROM photos p2
                 JOIN photo_recipients pr2 ON pr2.photo_id = p2.id
@@ -43,18 +43,19 @@ export function createPhotoRepository(db, mediaDir) {
         LEFT JOIN photos p ON LOWER(TRIM(p.album)) = a.name_key
         LEFT JOIN photo_recipients pr ON pr.photo_id = p.id
         GROUP BY a.name_key
-        ORDER BY MAX(p.created) DESC, a.rowid DESC
+        ORDER BY MAX(p.created) DESC, a.id DESC
       `).all();
     },
 
-    renameAlbum(oldName, newName) {
+    renameAlbum(id, newName) {
       const trimmed = newName.trim().slice(0, 100);
       if (!trimmed) return false;
+      const album = db.prepare('SELECT name_key FROM albums WHERE id = ?').get(id);
+      if (!album) return false;
       db.exec('BEGIN IMMEDIATE');
       try {
-        db.prepare('UPDATE photos SET album = ? WHERE LOWER(TRIM(album)) = ?').run(trimmed, oldName.toLowerCase());
-        db.prepare('DELETE FROM albums WHERE name_key = ?').run(oldName.toLowerCase());
-        rememberAlbum(trimmed);
+        db.prepare('UPDATE photos SET album = ? WHERE LOWER(TRIM(album)) = ?').run(trimmed, album.name_key);
+        db.prepare('UPDATE albums SET name = ?, name_key = ? WHERE id = ?').run(trimmed, trimmed.toLowerCase(), id);
         db.exec('COMMIT');
         return true;
       } catch (error) {
@@ -63,19 +64,20 @@ export function createPhotoRepository(db, mediaDir) {
       }
     },
 
-    deleteAlbum(name, deletePhotos = false) {
+    deleteAlbum(id, deletePhotos = false) {
+      const album = db.prepare('SELECT name_key FROM albums WHERE id = ?').get(id);
+      if (!album) return false;
       db.exec('BEGIN IMMEDIATE');
       try {
-        const key = name.toLowerCase();
         if (deletePhotos) {
-          const ids = db.prepare('SELECT id FROM photos WHERE LOWER(TRIM(album)) = ?').all(key).map(r => r.id);
-          for (const id of ids) {
-            db.prepare('DELETE FROM photos WHERE id = ?').run(id);
+          const ids = db.prepare('SELECT id FROM photos WHERE LOWER(TRIM(album)) = ?').all(album.name_key).map(r => r.id);
+          for (const pid of ids) {
+            db.prepare('DELETE FROM photos WHERE id = ?').run(pid);
           }
         } else {
-          db.prepare("UPDATE photos SET album = '' WHERE LOWER(TRIM(album)) = ?").run(key);
+          db.prepare("UPDATE photos SET album = '' WHERE LOWER(TRIM(album)) = ?").run(album.name_key);
         }
-        db.prepare('DELETE FROM albums WHERE name_key = ?').run(key);
+        db.prepare('DELETE FROM albums WHERE id = ?').run(id);
         db.exec('COMMIT');
         return true;
       } catch (error) {
@@ -107,6 +109,14 @@ export function createPhotoRepository(db, mediaDir) {
         JOIN photo_recipients pr ON pr.photo_id = p.id
         WHERE p.id = ? AND pr.member_id = ? AND p.thumb IS NOT NULL
       `).get(id, memberId);
+    },
+
+    getThumb(id) {
+      return db.prepare('SELECT thumb FROM photos WHERE id = ? AND thumb IS NOT NULL').get(id);
+    },
+
+    getPhoto(id) {
+      return db.prepare('SELECT bytes, mime, kind FROM photos WHERE id = ?').get(id);
     },
 
     listForAdmin() {

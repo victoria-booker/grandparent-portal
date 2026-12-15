@@ -77,7 +77,8 @@ function createTables(db) {
     );
 
     CREATE TABLE IF NOT EXISTS albums (
-      name_key TEXT PRIMARY KEY,
+      id INTEGER PRIMARY KEY,
+      name_key TEXT NOT NULL UNIQUE,
       name TEXT NOT NULL
     );
 
@@ -257,6 +258,27 @@ const migrations = [
       if (!cols.includes('phone_number')) {
         db.exec("ALTER TABLE family_members ADD COLUMN phone_number TEXT NOT NULL DEFAULT ''");
       }
+    },
+  },
+  {
+    name: 'albums_add_id',
+    run(db) {
+      const rows = db.prepare('SELECT name_key, name FROM albums ORDER BY rowid').all();
+      db.exec('DROP TABLE albums');
+      db.exec(`CREATE TABLE albums (
+        id INTEGER PRIMARY KEY,
+        name_key TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL
+      )`);
+      const ins = db.prepare('INSERT INTO albums (name_key, name) VALUES (?, ?)');
+      for (const r of rows) ins.run(r.name_key, r.name);
+      db.exec(`
+        INSERT OR IGNORE INTO albums (name_key, name)
+        SELECT LOWER(TRIM(album)), TRIM(album)
+        FROM photos
+        WHERE TRIM(album) != ''
+        GROUP BY LOWER(TRIM(album))
+      `);
     },
   },
 ];
