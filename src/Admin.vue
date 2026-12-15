@@ -9,6 +9,8 @@ import AdminMediaPicker from './AdminMediaPicker.vue';
 import PlacePicker from './PlacePicker.vue';
 import RecipientDropdown from './RecipientDropdown.vue';
 import type { SavedPlace, TravelSettings } from './travels';
+import { currentTravelPlace } from './travels';
+import { departure } from './demo';
 import { travelRequest } from './travelApi';
 import { drawThumb, videoPoster } from './videoPoster';
 import './admin.css';
@@ -227,6 +229,8 @@ const currentPlaceQuery = ref('');
 const currentPlace = ref<SavedPlace | null>(null);
 const currentPlaceStatus = ref('');
 const currentPlaceSaving = ref(false);
+const defaultPlace = ref<SavedPlace | null>(null);
+const defaultLocationLabel = computed(() => currentTravelPlace(null, Date.now() < departure, defaultPlace.value).title);
 const editingLocation = ref<string>();
 const editLocationQuery = ref('');
 const editLocationPlace = ref<SavedPlace | null>(null);
@@ -238,6 +242,7 @@ async function loadCurrentPlace() {
     const settings = await travelRequest<TravelSettings>('/api/travel');
     currentPlace.value = settings.current;
     currentPlaceQuery.value = settings.current?.label ?? '';
+    defaultPlace.value = settings.defaultPlace ?? null;
   } catch {
     currentPlaceStatus.value = 'Could not load the family location.';
   }
@@ -252,7 +257,24 @@ async function saveCurrentPlace(clear = false) {
     });
     currentPlace.value = result.current;
     currentPlaceQuery.value = result.current?.label ?? '';
-    currentPlaceStatus.value = clear ? 'Location reset to the trip schedule.' : 'Family location updated.';
+    currentPlaceStatus.value = clear ? 'Using the default family location.' : 'Family location updated.';
+  } catch (failure) {
+    currentPlaceStatus.value = (failure as Error).message;
+  } finally {
+    currentPlaceSaving.value = false;
+  }
+}
+
+async function saveDefaultPlace() {
+  if (currentPlaceSaving.value || currentPlaceBusy.value || !currentPlace.value) return;
+  currentPlaceSaving.value = true;
+  currentPlaceStatus.value = '';
+  try {
+    const result = await travelRequest<Pick<TravelSettings, 'defaultPlace'>>('/api/admin/travel/default', {
+      placeId: currentPlace.value.id,
+    });
+    defaultPlace.value = result.defaultPlace ?? null;
+    currentPlaceStatus.value = 'Default location updated.';
   } catch (failure) {
     currentPlaceStatus.value = (failure as Error).message;
   } finally {
@@ -831,7 +853,7 @@ async function publish() {
       <button class="admin-back" type="button" @click="goBack"><ArrowLeft /> Back</button>
       <h1>Manage memories</h1>
       <p class="admin-subtitle">Search, organize and delete shared photos and videos.</p>
-      <button class="admin-secondary" type="button" @click="openAlbumDialog()">New album</button>
+      <button class="admin-secondary" type="button" @click="navigate('share')">Add memory</button>
       <p v-if="manageNote" class="admin-status" role="status">{{ manageNote }}</p>
       <section class="published">
         <p v-if="libraryError" class="admin-error" role="alert">{{ libraryError }}</p>
@@ -993,11 +1015,13 @@ async function publish() {
       <p class="admin-subtitle">Set the family's current location for the travel map.</p>
       <div class="family-location-box">
         <PlacePicker v-model:query="currentPlaceQuery" v-model:place="currentPlace" v-model:busy="currentPlaceBusy"
-          :disabled="currentPlaceSaving" require-place label="Current city or region" />
+          :disabled="currentPlaceSaving" :empty-label="defaultLocationLabel" require-place label="Current city or region" />
         <div class="place-actions">
           <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy || !currentPlace" @click="saveCurrentPlace()">Update location</button>
           <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy" @click="saveCurrentPlace(true)">Clear</button>
+          <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy || !currentPlace" @click="saveDefaultPlace">Set default</button>
         </div>
+        <p v-if="defaultPlace" class="admin-subtle">Default location · {{ defaultPlace.label }}</p>
         <p v-if="currentPlaceStatus" role="status">{{ currentPlaceStatus }}</p>
       </div>
     </template>
