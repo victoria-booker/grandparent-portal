@@ -26,6 +26,8 @@ export async function sendYCloudMessage({ apiKey, from, recipient, templateName,
     if (!response.ok) {
       const error = new Error(`YCloud ${path} returned HTTP ${response.status}.`);
       error.whatsAppCode = String(result.error?.whatsappApiError?.code ?? '');
+      error.ycloudCode = result.error?.code;
+      error.ycloudRequestId = result.error?.requestId ?? response.headers.get('YCloud-Request-ID');
       throw error;
     }
     return result;

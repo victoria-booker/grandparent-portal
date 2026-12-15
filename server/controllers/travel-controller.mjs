@@ -73,7 +73,7 @@ export function createTravelController(travelRepo, json, {
 
   return async (req, res, url, session) => {
     if (url.pathname === '/api/travel' && req.method === 'GET') {
-      return json(res, 200, { current: travelRepo.getCurrentPlace(), tileUrl, tileAttribution });
+      return json(res, 200, { current: travelRepo.getCurrentPlace(), defaultPlace: travelRepo.getDefaultPlace(), tileUrl, tileAttribution });
     }
     if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
 
@@ -102,10 +102,12 @@ export function createTravelController(travelRepo, json, {
       return json(res, 200, travelRepo.savePlace(matched));
     }
 
-    if (!item && url.pathname !== '/api/admin/travel/current') return json(res, 404, { error: 'Page unavailable.' });
+    const settingDefault = url.pathname === '/api/admin/travel/default';
+    if (!item && !settingDefault && url.pathname !== '/api/admin/travel/current') return json(res, 404, { error: 'Page unavailable.' });
     const place = typeof input.placeId === 'string' ? travelRepo.getPlace(input.placeId) : null;
     if (input.placeId != null && !place) return json(res, 400, { error: 'Choose a saved place.' });
 
+    if (settingDefault) return json(res, 200, { defaultPlace: travelRepo.setDefaultPlace(place?.id ?? null) });
     if (!item) {
       const current = travelRepo.setCurrentPlace(place?.id ?? null);
       return json(res, 200, { current });

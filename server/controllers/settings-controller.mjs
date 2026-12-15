@@ -3,10 +3,16 @@ import { readObject } from '../read-json.mjs';
 export function createSettingsController(settingsRepo, json, { callNumber = '' } = {}) {
   return async (req, res, url, session) => {
     if (url.pathname === '/api/settings' && req.method === 'GET') {
-      if (session.role !== 'tablet') return json(res, 403, { error: 'Tablet access only.' });
-      const memberId = Number(session.subject);
+      const memberId = session.role === 'tablet' ? Number(session.subject) : Number(url.searchParams.get('memberId'));
+      if (session.role !== 'tablet' && (session.role !== 'admin' || !settingsRepo.getMember(memberId))) {
+        return json(res, 403, { error: 'Tablet access only.' });
+      }
       const bundle = settingsRepo.getSettingsForTablet(memberId);
-      return json(res, 200, { whatsapp: callNumber, displayName: bundle.displayName });
+      return json(res, 200, {
+        whatsapp: session.role === 'tablet' ? callNumber : '',
+        displayName: bundle.displayName,
+        theme: bundle.theme,
+      });
     }
 
     if (url.pathname === '/api/admin/settings' && req.method === 'GET') {
@@ -25,12 +31,16 @@ export function createSettingsController(settingsRepo, json, { callNumber = '' }
       const input = await readObject(req);
       if (!input) return json(res, 400, { error: 'Invalid request.' });
 
+      const themeId = input.themeId === '' || input.themeId === null ? null : Number(input.themeId);
+      if (input.themeId !== undefined && themeId !== null && !settingsRepo.listThemes().some(theme => theme.id === themeId)) {
+        return json(res, 400, { error: 'Choose an available theme.' });
+      }
       settingsRepo.updateFamilySettings(input);
 
       if (input.memberId) {
         const updates = {};
         if (input.displayName !== undefined) updates.displayName = input.displayName;
-        if (input.themeId !== undefined) updates.themeId = input.themeId;
+        if (input.themeId !== undefined) updates.themeId = themeId;
         if (input.phoneNumber !== undefined) updates.phoneNumber = input.phoneNumber;
         if (Object.keys(updates).length) settingsRepo.updateMember(Number(input.memberId), updates);
       }

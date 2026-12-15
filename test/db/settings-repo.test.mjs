@@ -85,11 +85,11 @@ describe('SettingsRepository', () => {
   });
 
   describe('themes', () => {
-    it('lists 5 default themes', () => {
+    it('lists 6 default themes', () => {
       const themes = ctx.repo.listThemes();
-      assert.equal(themes.length, 5);
+      assert.equal(themes.length, 6);
       assert.ok(themes.some(t => t.name === 'Blue'));
-      assert.ok(themes.some(t => t.name === 'Gold'));
+      assert.ok(themes.some(t => t.name === 'Red'));
     });
   });
 

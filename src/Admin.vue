@@ -9,7 +9,7 @@ import AdminMediaPicker from './AdminMediaPicker.vue';
 import PlacePicker from './PlacePicker.vue';
 import RecipientDropdown from './RecipientDropdown.vue';
 import type { SavedPlace, TravelSettings } from './travels';
-import { currentTravelPlace } from './travels';
+import { currentTravelPlace, shortPlaceLabel } from './travels';
 import { departure } from './demo';
 import { travelRequest } from './travelApi';
 import { drawThumb, videoPoster } from './videoPoster';
@@ -1021,7 +1021,7 @@ async function publish() {
           <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy" @click="saveCurrentPlace(true)">Clear</button>
           <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy || !currentPlace" @click="saveDefaultPlace">Set default</button>
         </div>
-        <p v-if="defaultPlace" class="admin-subtle">Default location · {{ defaultPlace.label }}</p>
+        <p v-if="defaultPlace" class="admin-subtle">Default location · {{ shortPlaceLabel(defaultPlace) }}</p>
         <p v-if="currentPlaceStatus" role="status">{{ currentPlaceStatus }}</p>
       </div>
     </template>

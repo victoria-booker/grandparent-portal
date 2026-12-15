@@ -32,6 +32,16 @@ const dialog = ref<HTMLDialogElement>();
 const notice = ref<'Mailbox' | 'Call Z'>('Mailbox');
 const whatsappNumber = ref('');
 const displayName = ref('');
+const theme = ref<{ name: string; primaryColor: string; accentColor: string; background: string } | null>(null);
+const themeName = computed(() => theme.value?.name.toLowerCase());
+const themeStyle = computed(() => {
+  if (!theme.value || themeName.value === 'blue' || themeName.value === 'purple') return undefined;
+  return {
+    '--family-primary': theme.value.primaryColor,
+    '--family-accent': theme.value.accentColor,
+    '--family-background': theme.value.background,
+  };
+});
 const notes = ref<MailboxNote[]>([]);
 const mailboxLoading = ref(false);
 const mailboxError = ref('');
@@ -187,11 +197,11 @@ const openPlaceKey = ref('');
 const travelSettings = ref<TravelSettings>();
 const defaultCurrent = computed(() => travelDemo
   ? currentTravelPlace(null, false)
-  : currentTravelPlace(travelSettings.value?.current ?? null, beforeDeparture.value));
+  : currentTravelPlace(travelSettings.value?.current ?? null, beforeDeparture.value, travelSettings.value?.defaultPlace));
 const travelPlaces = computed(() => {
   const destinations = travelDemo
     ? groupTravelMemories(travelDemoMemories)
-    : groupTravelMemories(uploads.value, travelSettings.value?.current);
+    : groupTravelMemories(uploads.value, travelSettings.value?.current ?? travelSettings.value?.defaultPlace);
   const current = defaultCurrent.value;
   if (current.point && !destinations.some(d => d.key === current.key))
     destinations.push(current);
@@ -520,11 +530,12 @@ async function loadPhoneDelivery() {
 
 async function loadSettings() {
   try {
-    const response = await fetch(sitePath('/api/settings'), { signal: feedRequest.signal });
+    const response = await fetch(sitePath(`/api/settings?memberId=${memberId}`), { signal: feedRequest.signal });
     if (response.ok) {
       const data = await response.json();
       whatsappNumber.value = data.whatsapp || '';
       displayName.value = data.displayName || '';
+      theme.value = data.theme ?? null;
     }
   } catch { /* keep whatever we have */ }
 }
@@ -624,7 +635,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dashboard" :class="{ night }">
+  <div class="dashboard" :class="{ night, purple: themeName === 'purple', 'family-theme': themeStyle }" :style="themeStyle">
     <aside class="sidebar">
       <div class="brand"><strong>bookers.</strong><small>FAMILY PORTAL</small></div>
       <nav aria-label="Family portal">

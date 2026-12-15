@@ -1,11 +1,28 @@
+export function getDefaultPlace(db) {
+  return db.prepare(`
+    SELECT p.id, p.name, p.label, p.lat, p.lng, p.zoom
+    FROM travel_default d JOIN travel_places p ON p.id = d.place_id
+    WHERE d.id = 1
+  `).get() ?? null;
+}
+
+export function setDefaultPlace(db, placeId) {
+  if (placeId) db.prepare('INSERT OR REPLACE INTO travel_default (id, place_id) VALUES (1, ?)').run(placeId);
+  else db.prepare('DELETE FROM travel_default WHERE id = 1').run();
+  return getDefaultPlace(db);
+}
+
 export function createTravelRepository(db) {
   return {
+    getDefaultPlace: () => getDefaultPlace(db),
+    setDefaultPlace: placeId => setDefaultPlace(db, placeId),
+
     getPlace(id) {
       return id ? db.prepare('SELECT id, name, label, lat, lng, zoom FROM travel_places WHERE id = ?').get(id) ?? null : null;
     },
 
     listPlaces() {
-      return db.prepare('SELECT id, name, label, lat, lng, zoom FROM travel_places ORDER BY name').all();
+      return db.prepare('SELECT id, name, label, lat, lng, zoom FROM travel_places ORDER BY rowid DESC').all();
     },
 
     savePlace(place) {

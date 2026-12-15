@@ -66,6 +66,7 @@ const contentTypes = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
   '.jpg': 'image/jpeg',
   '.png': 'image/png',
   '.webp': 'image/webp',
@@ -78,7 +79,8 @@ function notFound(res) {
 async function serve(req, res) {
   if (!['GET', 'HEAD'].includes(req.method)) return notFound(res);
   const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
-  const asset = pathname === '/mailbox-worker.js' || /^(?:\/assets\/[\w.-]+|\/photos\/[\w.-]+)$/.test(pathname);
+  const asset = pathname === '/mailbox-worker.js' || pathname === '/sw.js' || pathname === '/manifest.json' ||
+    /^(?:\/assets\/[\w.-]+|\/photos\/[\w.-]+|\/icons\/[\w.-]+)$/.test(pathname);
   const page = pathname === '/' || pathname === '/pair' || pathname.startsWith('/admin');
   if (!asset && !page) return notFound(res);
   const filename = asset ? pathname.slice(1) : 'index.html';
@@ -137,7 +139,7 @@ async function handleApi(req, res) {
       return true;
     }
     if (url.pathname.startsWith('/api/photos') || url.pathname.startsWith('/api/admin/photos') ||
-        url.pathname === '/api/admin/videos') {
+        ['/api/admin/videos', '/api/admin/albums'].includes(url.pathname)) {
       await photoCtrl(req, res, url, session);
       return true;
     }

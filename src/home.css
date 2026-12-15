@@ -56,6 +56,22 @@ svg { width: 1.15em; height: 1.15em; flex: none; }
   --caption: #2c2539;
   --link: #d4b5f4;
 }
+.family-theme {
+  --sidebar: color-mix(in srgb, var(--family-primary) 55%, #121524);
+  --selected: color-mix(in srgb, var(--sidebar) 78%, white);
+  --action: color-mix(in srgb, var(--family-primary) 80%, black);
+}
+.family-theme:not(.night) {
+  --page: var(--family-background);
+  --panel: color-mix(in srgb, var(--family-accent) 22%, var(--page));
+  --link: color-mix(in srgb, var(--family-primary) 75%, black);
+}
+.family-theme.night {
+  --page: color-mix(in srgb, var(--family-primary) 15%, #171717);
+  --panel: color-mix(in srgb, var(--family-primary) 28%, #282828);
+  --caption: color-mix(in srgb, var(--family-primary) 20%, #252525);
+  --link: color-mix(in srgb, var(--family-accent) 65%, white);
+}
 .sidebar {
   border-radius: calc(1.8 * var(--u));
   background: var(--sidebar);

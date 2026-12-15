@@ -33,7 +33,18 @@ describe('managing shared memories', { skip: !chromePath && 'Chrome not found' }
   const label = () => admin.ev(`document.querySelector('.library-bar span')?.innerText`);
   const rows = () => admin.ev(`document.querySelectorAll('.published ul li').length`);
   const search = value => admin.setValue('input[type=search]', value);
-  const choose = (aria, value) => admin.setValue(`select[aria-label="${aria}"]`, value);
+  async function choose(label, option) {
+    await admin.click(label);
+    assert.equal(await admin.ev(`(() => {
+      const trigger = [...document.querySelectorAll('.admin-dropdown-trigger')]
+        .find(button => button.getAttribute('aria-label') === ${JSON.stringify(label)});
+      const menu = document.getElementById(trigger.getAttribute('aria-controls'));
+      const choice = [...menu.querySelectorAll('button')]
+        .find(button => button.innerText.trim() === ${JSON.stringify(option)});
+      choice?.click();
+      return Boolean(choice);
+    })()`), true);
+  }
   const total = async () => (await listAdmin(app, cookie)).length;
   const settle = ms => waitFor(async () => (await label()) !== undefined, { timeout: ms });
 
@@ -77,15 +88,23 @@ describe('managing shared memories', { skip: !chromePath && 'Chrome not found' }
     it('filters by album, by no album, and by type', async () => {
       await choose('Filter by album', 'Dallas trip');
       assert.equal(await label(), '5 matches');
-      await choose('Filter by album', '__none__');
+      await choose('Filter by album', 'No album');
       assert.match(await label(), /^(\d+ matches|1–10 of \d+ matches)$/);
-      await choose('Filter by album', '');
-      await choose('Filter by type', 'video');
+      await choose('Filter by album', 'All albums');
+      await choose('Filter by type', 'Videos only');
       assert.equal(await label(), '2 matches');
       assert.match(await admin.text(), /Video · /);
-      await choose('Filter by type', 'photo');
+      await choose('Filter by type', 'Photos only');
       assert.equal(await label(), '1–10 of 23 matches');
-      await choose('Filter by type', '');
+      await choose('Filter by type', 'Photos & videos');
+    });
+
+    it('changes a memory’s album through the same dropdown', async () => {
+      const album = async () => (await listAdmin(app, cookie)).find(item => item.id === ids[23]).album;
+      await choose('Album for Beach 23', 'Pool days');
+      await waitFor(async () => (await album()) === 'Pool days', { message: 'the updated album' });
+      await choose('Album for Beach 23', 'No album');
+      await waitFor(async () => (await album()) === '', { message: 'the removed album' });
     });
   });
 

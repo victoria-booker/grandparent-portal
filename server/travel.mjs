@@ -1,3 +1,4 @@
+import { getDefaultPlace, setDefaultPlace } from './db/travel-repo.mjs';
 import { readObject } from './read-json.mjs';
 import { json } from './access.mjs';
 
@@ -19,6 +20,9 @@ export function initTravel(db) {
     );
     CREATE TABLE IF NOT EXISTS travel_geocode_cache (
       query TEXT PRIMARY KEY, results TEXT NOT NULL, expires INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS travel_default (
+      id INTEGER PRIMARY KEY CHECK (id = 1), place_id TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS travel_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1), place_id TEXT NOT NULL
@@ -99,12 +103,12 @@ export function travelRoutes({ geocoderUrl = defaultGeocoder, tileUrl = defaultT
 
   return async (db, req, res, url, session) => {
     if (url.pathname === '/api/travel' && req.method === 'GET') {
-      return json(res, 200, { current: familyPlace(db), tileUrl, tileAttribution });
+      return json(res, 200, { current: familyPlace(db), defaultPlace: getDefaultPlace(db), tileUrl, tileAttribution });
     }
     if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
     const item = url.pathname.match(/^\/api\/admin\/travel\/memories\/([a-f0-9-]{36})$/);
     if (url.pathname === '/api/admin/travel/places' && req.method === 'GET') {
-      return json(res, 200, db.prepare('SELECT * FROM travel_places ORDER BY name').all());
+      return json(res, 200, db.prepare('SELECT * FROM travel_places ORDER BY rowid DESC').all());
     }
     if (req.method !== 'POST' || req.headers['x-bookers-upload'] !== '1' ||
         !req.headers['content-type']?.startsWith('application/json')) {
@@ -129,9 +133,11 @@ export function travelRoutes({ geocoderUrl = defaultGeocoder, tileUrl = defaultT
       return json(res, 200, savedPlace(db, matched.id));
     }
 
-    if (!item && url.pathname !== '/api/admin/travel/current') return json(res, 404, { error: 'Page unavailable.' });
+    const settingDefault = url.pathname === '/api/admin/travel/default';
+    if (!item && !settingDefault && url.pathname !== '/api/admin/travel/current') return json(res, 404, { error: 'Page unavailable.' });
     const place = typeof input.placeId === 'string' ? savedPlace(db, input.placeId) : null;
     if (input.placeId != null && !place) return json(res, 400, { error: 'Choose a saved place.' });
+    if (settingDefault) return json(res, 200, { defaultPlace: setDefaultPlace(db, place?.id ?? null) });
     if (!item) {
       if (place) db.prepare('INSERT OR REPLACE INTO travel_settings VALUES (1, ?)').run(place.id);
       else db.prepare('DELETE FROM travel_settings WHERE id = 1').run();

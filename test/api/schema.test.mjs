@@ -22,16 +22,16 @@ describe('schema — fresh database', () => {
   it('creates all expected tables', () => {
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map(r => r.name);
     assert.deepEqual(tables, [
-      'access_codes', 'admin_accounts', 'family_members', 'family_settings',
+      'access_codes', 'admin_accounts', 'albums', 'family_members', 'family_settings',
       'frame_settings', 'mailbox_attachments', 'mailbox_notes', 'note_recipients',
       'photo_recipients', 'photos', 'schema_version', 'sessions', 'themes',
-      'travel_geocode_cache', 'travel_places', 'travel_settings',
+      'travel_default', 'travel_geocode_cache', 'travel_places', 'travel_settings',
     ]);
   });
 
-  it('seeds 5 default themes', () => {
+  it('seeds the default themes', () => {
     const themes = db.prepare('SELECT name FROM themes ORDER BY id').all().map(r => r.name);
-    assert.deepEqual(themes, ['Blue', 'Purple', 'Green', 'Rose', 'Gold']);
+    assert.deepEqual(themes, ['Blue', 'Purple', 'Green', 'Rose', 'Gold', 'Red']);
   });
 
   it('seeds each theme with colors', () => {

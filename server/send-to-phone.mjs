@@ -128,8 +128,11 @@ export function phoneDelivery(config = {}) {
       if (rejection) {
         const [, provider, endpoint, status] = rejection;
         const code = error.whatsAppCode || /, Meta code (\d+)\.$/.exec(error.message)?.[1];
-        const codeDetail = /^\d+$/.test(code ?? '') ? `, WhatsApp code ${code}` : '';
-        console.warn(`Send to Phone rejected by ${provider} ${endpoint}: HTTP ${status}${codeDetail}`);
+        const details = [`Send to Phone rejected by ${provider} ${endpoint}: HTTP ${status}`];
+        if (/^\d{1,12}$/.test(code ?? '')) details.push(`WhatsApp code ${code}`);
+        if (/^[A-Z][A-Z0-9_]{1,63}$/.test(error.ycloudCode ?? '')) details.push(`YCloud code ${error.ycloudCode}`);
+        if (/^req_[A-Za-z0-9_-]{1,80}$/.test(error.ycloudRequestId ?? '')) details.push(`request ID ${error.ycloudRequestId}`);
+        console.warn(details.join(', '));
       }
       if (photoAccepted) return json(res, 200, { status: 'photo-accepted-alert-unconfirmed' });
       return json(res, 502, { error: rejection

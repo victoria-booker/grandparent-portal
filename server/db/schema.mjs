@@ -15,6 +15,7 @@ const defaultThemes = [
   { name: 'Green',  primary_color: '#3a7d44', accent_color: '#5aad60', background: '#eef7ef' },
   { name: 'Rose',   primary_color: '#a0526b', accent_color: '#d47a9b', background: '#faeef3' },
   { name: 'Gold',   primary_color: '#8a6d3b', accent_color: '#c4a265', background: '#faf5ee' },
+  { name: 'Red',    primary_color: '#9c3038', accent_color: '#e66e76', background: '#fbecee' },
 ];
 
 export function openDatabase(path) {
@@ -75,6 +76,11 @@ function createTables(db) {
       expires INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS albums (
+      name_key TEXT PRIMARY KEY,
+      name TEXT NOT NULL
+    );
+
     -- Photos
     CREATE TABLE IF NOT EXISTS photos (
       id TEXT PRIMARY KEY,
@@ -133,6 +139,9 @@ function createTables(db) {
       query TEXT PRIMARY KEY,
       results TEXT NOT NULL,
       expires INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS travel_default (
+      id INTEGER PRIMARY KEY CHECK (id = 1), place_id TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS travel_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -275,12 +284,9 @@ function runMigrations(db) {
 }
 
 function seedDefaults(db) {
-  const hasThemes = db.prepare('SELECT COUNT(*) AS count FROM themes').get().count;
-  if (!hasThemes) {
-    const insert = db.prepare('INSERT INTO themes (name, primary_color, accent_color, background) VALUES (?, ?, ?, ?)');
-    for (const theme of defaultThemes) {
-      insert.run(theme.name, theme.primary_color, theme.accent_color, theme.background);
-    }
+  const insert = db.prepare('INSERT OR IGNORE INTO themes (name, primary_color, accent_color, background) VALUES (?, ?, ?, ?)');
+  for (const theme of defaultThemes) {
+    insert.run(theme.name, theme.primary_color, theme.accent_color, theme.background);
   }
 
   const hasMembers = db.prepare('SELECT COUNT(*) AS count FROM family_members').get().count;

@@ -11,6 +11,7 @@ export interface SavedPlace {
 
 export interface TravelSettings {
   current: SavedPlace | null;
+  defaultPlace?: SavedPlace | null;
   tileUrl: string;
   tileAttribution: string;
 }
@@ -70,9 +71,21 @@ export function groupTravelMemories(memories: Memory[], current?: SavedPlace | n
   return [...destinations.values()];
 }
 
-export function currentTravelPlace(current: SavedPlace | null, beforeDeparture: boolean): TravelPlace {
+export function currentTravelPlace(current: SavedPlace | null, beforeDeparture: boolean, defaultPlace?: SavedPlace | null): TravelPlace {
   const legacyTexasRegion = beforeDeparture && current && normalized(current.name) === 'texas' &&
     /^texas(?:, (?:united states|usa))?$/.test(normalized(current.label));
   if (current && !legacyTexasRegion) return fromSaved(current);
+  if (defaultPlace) return fromSaved(defaultPlace);
   return { ...(beforeDeparture ? dallas : huaHin), memories: [] };
+}
+
+export function shortPlaceLabel(place: SavedPlace) {
+  const parts = place.label.split(',').map(part => part.trim()).filter(part => part && !/^\d{5}(?:-\d{4})?$/.test(part));
+  const name = place.name.replace(/\s+(?:City Municipality|Municipality)$/i, '') || place.name;
+  const country = parts.at(-1);
+  const region = parts.at(-2);
+  const detail = country === 'United States' && parts.length > 2 ? region : country;
+  return detail && detail.toLowerCase() !== name.toLowerCase() && parts.length > 1
+    ? `${name}, ${detail}`
+    : name;
 }
