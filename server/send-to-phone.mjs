@@ -131,6 +131,10 @@ export function phoneDelivery(config = {}) {
         const details = [`Send to Phone rejected by ${provider} ${endpoint}: HTTP ${status}`];
         if (/^\d{1,12}$/.test(code ?? '')) details.push(`WhatsApp code ${code}`);
         if (/^[A-Z][A-Z0-9_]{1,63}$/.test(error.ycloudCode ?? '')) details.push(`YCloud code ${error.ycloudCode}`);
+        if (['image', 'text', 'template'].includes(error.messageType)) details.push(`message type ${error.messageType}`);
+        if (/^(?:from|to|recipient|type|image(?:\.(?:id|link|caption))?|text(?:\.body)?|template(?:\.(?:name|language(?:\.code)?|components))?|file)$/.test(error.ycloudTarget ?? '')) {
+          details.push(`field ${error.ycloudTarget}`);
+        }
         if (/^req_[A-Za-z0-9_-]{1,80}$/.test(error.ycloudRequestId ?? '')) details.push(`request ID ${error.ycloudRequestId}`);
         console.warn(details.join(', '));
       }

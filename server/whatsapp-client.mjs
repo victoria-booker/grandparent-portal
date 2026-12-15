@@ -15,7 +15,7 @@ function imageHeader(id) {
 }
 
 export async function sendYCloudMessage({ apiKey, from, recipient, templateName, photoBlob }, request = fetch) {
-  async function post(path, body, headers = {}) {
+  async function post(path, body, headers = {}, messageType) {
     const response = await request('https://api.ycloud.com/v2/whatsapp' + path, {
       method: 'POST',
       headers: { ...headers, 'X-API-Key': apiKey },
@@ -28,6 +28,8 @@ export async function sendYCloudMessage({ apiKey, from, recipient, templateName,
       error.whatsAppCode = String(result.error?.whatsappApiError?.code ?? '');
       error.ycloudCode = result.error?.code;
       error.ycloudRequestId = result.error?.requestId ?? response.headers.get('YCloud-Request-ID');
+      error.ycloudTarget = result.error?.target;
+      error.messageType = messageType;
       throw error;
     }
     return result;
@@ -46,7 +48,7 @@ export async function sendYCloudMessage({ apiKey, from, recipient, templateName,
   async function send(message) {
     const result = await post('/messages/sendDirectly', JSON.stringify({
       from, to: '+' + recipient.replace(/^\+/, ''), ...message,
-    }), { 'Content-Type': 'application/json' });
+    }), { 'Content-Type': 'application/json' }, message.type);
     if (typeof result.id !== 'string' || !result.id || result.status?.toLowerCase() === 'failed') {
       throw new Error('YCloud did not confirm acceptance of the message.');
     }

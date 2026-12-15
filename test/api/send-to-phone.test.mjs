@@ -137,7 +137,7 @@ test('YCloud falls back only on a confirmed closed messaging window', async t =>
         calls.push(message);
         if (message.type === 'image') {
           const error = code ? { whatsappApiError: { code } } : {
-            code: 'PARAM_INVALID', requestId: 'req_example', message: 'Private recipient details',
+            code: 'PARAM_INVALID', target: 'to', requestId: 'req_example', message: 'Private recipient details',
           };
           return Response.json({ error }, { status: 400 });
         }
@@ -155,7 +155,7 @@ test('YCloud falls back only on a confirmed closed messaging window', async t =>
       assert.deepEqual(calls.map(call => call.type), ['image']);
       if (!code) {
         assert.deepEqual(warnings.mock.calls.at(-1).arguments, [
-          'Send to Phone rejected by YCloud /messages: HTTP 400, YCloud code PARAM_INVALID, request ID req_example',
+          'Send to Phone rejected by YCloud /messages: HTTP 400, YCloud code PARAM_INVALID, message type image, field to, request ID req_example',
         ]);
       }
     }
