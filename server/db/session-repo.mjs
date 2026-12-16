@@ -17,11 +17,11 @@ export function createSessionRepository(db) {
       return token ? digest(token) : '';
     },
 
-    create(tokenHash, role, subject) {
+    create(tokenHash, role, subject, { deviceName = '', deviceType = '' } = {}) {
       const tablet = role === 'tablet';
       db.prepare('DELETE FROM sessions WHERE hash = ? OR expires <= ?').run(tokenHash, Date.now());
-      db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)')
-        .run(tokenHash, role, subject, tablet ? neverExpires : Date.now() + 30 * day);
+      db.prepare('INSERT INTO sessions (hash, role, subject, expires, device_name, device_type, created) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(tokenHash, role, subject, tablet ? neverExpires : Date.now() + 30 * day, deviceName, deviceType, new Date().toISOString());
     },
 
     delete(hash) {
@@ -30,13 +30,30 @@ export function createSessionRepository(db) {
 
     pairedTablets() {
       const members = db.prepare('SELECT id, name, display_name FROM family_members ORDER BY sort_order').all();
-      const rows = db.prepare("SELECT DISTINCT subject FROM sessions WHERE role = 'tablet' AND expires > ?").all(Date.now());
-      const paired = new Set(rows.map(r => r.subject));
-      return members.map(m => ({ id: m.id, name: m.name, displayName: m.display_name, paired: paired.has(String(m.id)) }));
+      const devices = db.prepare("SELECT hash, subject, device_name, device_type, custom_label, created FROM sessions WHERE role = 'tablet' AND expires > ?").all(Date.now());
+      const byMember = new Map();
+      for (const d of devices) {
+        const list = byMember.get(d.subject) || [];
+        list.push({ sessionHash: d.hash, deviceName: d.device_name, deviceType: d.device_type, customLabel: d.custom_label, paired: d.created });
+        byMember.set(d.subject, list);
+      }
+      return members.map(m => ({
+        id: m.id, name: m.name, displayName: m.display_name,
+        paired: byMember.has(String(m.id)),
+        devices: byMember.get(String(m.id)) || [],
+      }));
     },
 
-    unpairTablet(memberId) {
+    unpairDevice(sessionHash) {
+      db.prepare("DELETE FROM sessions WHERE hash = ? AND role = 'tablet'").run(sessionHash);
+    },
+
+    unpairAllDevices(memberId) {
       db.prepare("DELETE FROM sessions WHERE role = 'tablet' AND subject = ?").run(String(memberId));
+    },
+
+    renameDevice(sessionHash, label) {
+      db.prepare("UPDATE sessions SET custom_label = ? WHERE hash = ? AND role = 'tablet'").run(label, sessionHash);
     },
 
     createCode(role, subject, lifetime) {

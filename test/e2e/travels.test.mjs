@@ -142,10 +142,11 @@ describe('world travel map and saved places', { skip: !chromePath && 'Chrome not
 
   it('reloads the saved family location when returning through browser history', async () => {
     await admin.goto(`${app.url}/admin`, 'Family administration');
+    await admin.click('Manage Device Content');
     await admin.click('Update location');
     await admin.waitForText('Lisbon, Portugal');
     await admin.ev('history.back()');
-    await admin.waitForText('Family administration');
+    await admin.waitForText('Manage Device Content');
 
     const change = await travelPost('/api/admin/travel/current', { placeId: null });
     assert.equal(change.status, 200);

@@ -62,7 +62,12 @@ export function createSettingsRepository(db) {
     },
 
     getFrameSettings(memberId) {
-      return db.prepare('SELECT activate_after, time_per_photo, photo_source, transition FROM frame_settings WHERE member_id = ?').get(memberId);
+      let row = db.prepare('SELECT activate_after, time_per_photo, photo_source, transition FROM frame_settings WHERE member_id = ?').get(memberId);
+      if (!row) {
+        db.prepare('INSERT INTO frame_settings (member_id) VALUES (?)').run(memberId);
+        row = db.prepare('SELECT activate_after, time_per_photo, photo_source, transition FROM frame_settings WHERE member_id = ?').get(memberId);
+      }
+      return row;
     },
 
     updateFrameSettings(memberId, data) {

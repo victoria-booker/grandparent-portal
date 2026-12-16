@@ -96,9 +96,8 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
   it('applies the selected theme to the admin preview and the paired tablet', async () => {
     await admin.goto(`${app.url}/admin/family`, 'Family profiles');
     await admin.click('Granny V');
-    await admin.waitForText('Profile and tablet settings');
-    const green = await admin.ev(`[...document.querySelectorAll('select option')].find(option => option.text === 'Green').value`);
-    await admin.fill('Theme', green);
+    await admin.click('Theme');
+    await admin.click('Green');
     await admin.waitForText('Saved.');
     const preview = await browser.newPage({ viewport: viewports.tablet, cookie });
     await preview.goto(app.url + '/?memberId=1', 'Life by the Bookers');
@@ -108,7 +107,8 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
       await waitFor(() => page.ev(`document.querySelector('.dashboard.family-theme')?.style.getPropertyValue('--family-primary') === '#3a7d44'`),
         { message: 'the saved Green theme' });
     }
-    await admin.fill('Theme', '');
+    await admin.click('Theme');
+    await admin.click('No theme');
     await waitFor(async () => {
       const latest = await (await fetch(app.url + '/api/admin/settings', { headers: { cookie } })).json();
       return latest.members.find(member => member.id === 1).theme_id === null;

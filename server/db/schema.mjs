@@ -281,6 +281,26 @@ const migrations = [
       `);
     },
   },
+  {
+    name: 'sessions_add_device_info',
+    run(db) {
+      db.exec(`ALTER TABLE sessions ADD COLUMN device_name TEXT NOT NULL DEFAULT ''`);
+      db.exec(`ALTER TABLE sessions ADD COLUMN device_type TEXT NOT NULL DEFAULT ''`);
+      db.exec(`ALTER TABLE sessions ADD COLUMN created TEXT NOT NULL DEFAULT ''`);
+    },
+  },
+  {
+    name: 'sessions_add_custom_label',
+    run(db) {
+      db.exec(`ALTER TABLE sessions ADD COLUMN custom_label TEXT NOT NULL DEFAULT ''`);
+    },
+  },
+  {
+    name: 'albums_add_cover_photo',
+    run(db) {
+      db.exec('ALTER TABLE albums ADD COLUMN cover_photo_id TEXT REFERENCES photos(id) ON DELETE SET NULL');
+    },
+  },
 ];
 
 function runMigrations(db) {

@@ -12,6 +12,7 @@ type Photo = { image: string; alt: string };
 export type Memory = Photo & {
   created?: string;
   album?: string;
+  isAlbumCover?: boolean;
   location?: string;
   place?: SavedPlace | null;
   kind?: 'photo' | 'video';

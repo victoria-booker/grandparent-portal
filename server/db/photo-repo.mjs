@@ -29,22 +29,35 @@ export function createPhotoRepository(db, mediaDir) {
 
     listAlbumsWithCovers() {
       return db.prepare(`
-        SELECT a.id, a.name,
-               COUNT(p.id) AS count,
-               (SELECT p2.id FROM photos p2
-                JOIN photo_recipients pr2 ON pr2.photo_id = p2.id
-                WHERE LOWER(TRIM(p2.album)) = a.name_key
-                ORDER BY p2.created DESC LIMIT 1) AS cover_id,
-               (SELECT CASE WHEN p3.thumb IS NOT NULL THEN 1 ELSE 0 END FROM photos p3
-                JOIN photo_recipients pr3 ON pr3.photo_id = p3.id
-                WHERE LOWER(TRIM(p3.album)) = a.name_key
-                ORDER BY p3.created DESC LIMIT 1) AS has_thumb
+        SELECT a.id, a.name, COUNT(p.id) AS count, a.cover_photo_id,
+               cover.id AS cover_id, cover.thumb IS NOT NULL AS has_thumb
         FROM albums a
         LEFT JOIN photos p ON LOWER(TRIM(p.album)) = a.name_key
-        LEFT JOIN photo_recipients pr ON pr.photo_id = p.id
-        GROUP BY a.name_key
+        LEFT JOIN photos cover ON cover.id = COALESCE((
+          SELECT pinned.id FROM photos pinned
+          WHERE pinned.id = a.cover_photo_id AND LOWER(TRIM(pinned.album)) = a.name_key
+            AND (pinned.kind = 'photo' OR pinned.thumb IS NOT NULL)
+        ), (
+          SELECT candidate.id FROM photos candidate
+          WHERE LOWER(TRIM(candidate.album)) = a.name_key
+            AND (candidate.kind = 'photo' OR candidate.thumb IS NOT NULL)
+          ORDER BY candidate.created DESC, candidate.rowid DESC
+          LIMIT 1
+        ))
+        GROUP BY a.id
         ORDER BY MAX(p.created) DESC, a.id DESC
       `).all();
+    },
+
+    setAlbumCover(id, photoId) {
+      return db.prepare(`
+        UPDATE albums SET cover_photo_id = ?
+        WHERE id = ? AND (? IS NULL OR EXISTS (
+          SELECT 1 FROM photos p WHERE p.id = ?
+            AND LOWER(TRIM(p.album)) = albums.name_key
+            AND (p.kind = 'photo' OR p.thumb IS NOT NULL)
+        ))
+      `).run(photoId, id, photoId, photoId).changes > 0;
     },
 
     renameAlbum(id, newName) {
@@ -89,8 +102,10 @@ export function createPhotoRepository(db, mediaDir) {
     listForMember(memberId) {
       return db.prepare(`
         SELECT p.id, p.caption, p.sender, p.orientation, p.created, p.album, p.location,
-          p.kind, p.place_id, p.thumb IS NOT NULL AS has_thumb
+          p.kind, p.place_id, p.thumb IS NOT NULL AS has_thumb,
+          a.id IS NOT NULL AND (p.kind = 'photo' OR p.thumb IS NOT NULL) AS is_album_cover
         FROM photos p JOIN photo_recipients pr ON pr.photo_id = p.id
+        LEFT JOIN albums a ON a.cover_photo_id = p.id AND a.name_key = LOWER(TRIM(p.album))
         WHERE pr.member_id = ? ORDER BY p.created DESC, p.rowid DESC
       `).all(memberId);
     },

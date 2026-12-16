@@ -25,6 +25,24 @@ async function readBody(req) {
   } catch { return null; }
 }
 
+function parseDevice(ua) {
+  if (!ua) return { deviceName: 'Unknown', deviceType: 'unknown' };
+  let type = 'unknown';
+  if (/iPad/i.test(ua)) type = 'iPad';
+  else if (/iPhone/i.test(ua)) type = 'iPhone';
+  else if (/Android.*Mobile/i.test(ua)) type = 'Android phone';
+  else if (/Android/i.test(ua)) type = 'Android tablet';
+  else if (/Macintosh|Mac OS/i.test(ua)) type = 'Mac';
+  else if (/Windows/i.test(ua)) type = 'Windows';
+  else if (/Linux/i.test(ua)) type = 'Linux';
+  const browser = /CriOS|Chrome/i.test(ua) ? 'Chrome'
+    : /FxiOS|Firefox/i.test(ua) ? 'Firefox'
+    : /Safari/i.test(ua) ? 'Safari'
+    : '';
+  const name = browser ? `${type} · ${browser}` : type;
+  return { deviceName: name, deviceType: type };
+}
+
 export function createSessionController(repo, options) {
   const attempts = new Map();
 
@@ -38,7 +56,8 @@ export function createSessionController(repo, options) {
     const token = repo.generateToken();
     const oldHash = repo.hashFromToken(sessionToken(req));
     if (oldHash) repo.delete(oldHash);
-    repo.create(repo.hashFromToken(token), role, subject);
+    const device = role === 'tablet' ? parseDevice(req.headers['user-agent']) : {};
+    repo.create(repo.hashFromToken(token), role, subject, device);
     const tablet = role === 'tablet';
     writeCookie(req, res, token, tablet ? repo.tabletCookieSeconds : 30 * repo.day / 1000, options);
     return { role, subject };
@@ -77,9 +96,22 @@ export function createSessionController(repo, options) {
 
       if (pathname === '/api/session/unpair') {
         if (getSession(req)?.role !== 'admin') return json(res, 403, { error: 'Sign in as an administrator first.' });
-        const memberId = Number(input.memberId);
-        if (!memberId || !repo.getMemberById(memberId)) return json(res, 400, { error: 'Choose a tablet.' });
-        repo.unpairTablet(memberId);
+        if (input.sessionHash && typeof input.sessionHash === 'string') {
+          repo.unpairDevice(input.sessionHash);
+        } else {
+          const memberId = Number(input.memberId);
+          if (!memberId || !repo.getMemberById(memberId)) return json(res, 400, { error: 'Choose a tablet.' });
+          repo.unpairAllDevices(memberId);
+        }
+        return json(res, 200, repo.pairedTablets());
+      }
+
+      if (pathname === '/api/session/rename-device') {
+        if (getSession(req)?.role !== 'admin') return json(res, 403, { error: 'Sign in as an administrator first.' });
+        const { sessionHash, label } = input;
+        if (typeof sessionHash !== 'string' || !sessionHash) return json(res, 400, { error: 'Missing device.' });
+        if (typeof label !== 'string' || label.length > 60) return json(res, 400, { error: 'Label must be 60 characters or fewer.' });
+        repo.renameDevice(sessionHash, label.trim());
         return json(res, 200, repo.pairedTablets());
       }
 

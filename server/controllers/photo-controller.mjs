@@ -72,8 +72,8 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
       if (memberId && id !== memberId) return json(res, 403, { error: 'This tablet cannot access that profile.' });
       if (!memberId && !settingsRepo.getMember(id)) return json(res, 400, { error: 'That family member does not exist.' });
       const rows = photoRepo.listForMember(id);
-      return json(res, 200, rows.map(({ has_thumb: hasThumb, place_id: placeId, ...row }) => ({
-        ...row, place: travelRepo.getPlace(placeId),
+      return json(res, 200, rows.map(({ has_thumb: hasThumb, place_id: placeId, is_album_cover: isAlbumCover, ...row }) => ({
+        ...row, isAlbumCover: Boolean(isAlbumCover), place: travelRepo.getPlace(placeId),
         image: `/api/photos/${row.id}?memberId=${id}`, alt: row.caption,
         thumb: hasThumb ? `/api/photos/${row.id}/thumb?memberId=${id}` : undefined,
       })));
@@ -132,6 +132,19 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
       if (req.method === 'PUT') {
         const { readObject } = await import('../read-json.mjs');
         const input = await readObject(req);
+        if (input && Object.hasOwn(input, 'coverPhotoId')) {
+          if (req.headers['x-bookers-upload'] !== '1' || !req.headers['content-type']?.startsWith('application/json')) {
+            return json(res, 400, { error: 'Use the admin album form.' });
+          }
+          const { coverPhotoId } = input;
+          if (coverPhotoId !== null && (typeof coverPhotoId !== 'string' || !/^[a-f0-9-]{36}$/.test(coverPhotoId))) {
+            return json(res, 400, { error: 'Choose a valid album cover.' });
+          }
+          if (!photoRepo.getAlbum(albumId)) return json(res, 404, { error: 'Album not found.' });
+          return photoRepo.setAlbumCover(albumId, coverPhotoId)
+            ? json(res, 200, {})
+            : json(res, 400, { error: 'Choose a memory with an image from this album.' });
+        }
         const newName = typeof input?.name === 'string' ? input.name.trim() : '';
         if (!newName || newName.length > 100 || ['__new__', '__none__', 'special memories'].includes(newName.toLowerCase())) {
           return json(res, 400, { error: 'Choose an album name up to 100 characters that is not reserved.' });

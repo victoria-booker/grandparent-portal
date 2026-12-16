@@ -259,6 +259,9 @@ function albumCover(album: Album) {
     const regularCover = album.memories.find(memory =>
       memory.album?.trim().toLowerCase() !== 'special memories' && still(memory));
     if (regularCover) return regularCover;
+  } else {
+    const chosenCover = album.memories.find(memory => memory.isAlbumCover && still(memory));
+    if (chosenCover) return chosenCover;
   }
   return album.memories.find(memory => still(memory)) ?? album.memories[0];
 }

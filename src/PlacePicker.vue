@@ -132,7 +132,7 @@ function clear() {
           Use a more specific search to see other matches.
         </p>
         <div class="place-actions">
-          <button v-if="!requirePlace" type="button" :disabled="disabled || !search.trim()" @click="useLabel">Use text only (no map pin)</button>
+          <button v-if="!requirePlace" type="button" :disabled="disabled || !search.trim()" @click="useLabel">Use text only</button>
           <button v-if="!requirePlace && query" type="button" :disabled="disabled" @click="clear">Clear location</button>
           <button type="button" :disabled="pending" @click="dialog?.close()">Cancel</button>
         </div>

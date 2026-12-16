@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ArrowLeft, ArrowRight, Images, Mail, Phone, Tablet, Video } from 'lucide-vue-next';
+import { ArrowLeft, ArrowRight, FolderOpen, Images, Mail, MapPin, Phone, Tablet, UsersRound, Video } from 'lucide-vue-next';
 import { accessRequest } from './access';
 import { pagePath, sitePath } from './paths';
 import ComposeNote from './ComposeNote.vue';
@@ -33,15 +33,16 @@ const videoTypes = ['video/mp4', 'video/quicktime', 'video/webm'];
 const maxPhotoMb = 12;
 const maxVideoMb = 150;
 const NEW_ALBUM = '__new__';
-type AdminView = 'dashboard' | 'share' | 'note' | 'manage' | 'albums' | 'family' | 'location' | 'tablets';
+type AdminView = 'dashboard' | 'share' | 'note' | 'content' | 'manage' | 'albums' | 'family' | 'location';
 function viewFromPath(path: string): AdminView {
   if (path.startsWith('/admin/share')) return 'share';
   if (path.startsWith('/admin/note')) return 'note';
+  if (path.startsWith('/admin/content')) return 'content';
   if (path.startsWith('/admin/manage')) return 'manage';
   if (path.startsWith('/admin/albums')) return 'albums';
   if (path.startsWith('/admin/family')) return 'family';
   if (path.startsWith('/admin/location')) return 'location';
-  if (path.startsWith('/admin/tablets')) return 'tablets';
+  if (path.startsWith('/admin/tablets')) return 'family';
   return 'dashboard';
 }
 const view = ref<AdminView>(viewFromPath(pagePath));
@@ -60,6 +61,8 @@ const themes = ref<Theme[]>([]);
 const selectedMember = ref<number | null>(null);
 const frameSettings = ref<FrameSettings | null>(null);
 const frameSaving = ref(false);
+type MemberTab = 'profile' | 'frame' | 'devices';
+const memberTab = ref<MemberTab>('profile');
 const addingMember = ref(false);
 const newMemberName = ref('');
 const addMemberError = ref('');
@@ -84,7 +87,9 @@ const pairCode = ref('');
 const pairProfile = ref('');
 const pairError = ref('');
 const pairing = ref(false);
-const paired = ref<{ id: number; name: string; paired: boolean }[]>([]);
+interface PairedDevice { sessionHash: string; deviceName: string; deviceType: string; customLabel: string; paired: string }
+interface MemberPairing { id: number; name: string; paired: boolean; devices: PairedDevice[] }
+const paired = ref<MemberPairing[]>([]);
 const unpairing = ref(false);
 const familySaving = ref(false);
 const familyStatus = ref('');
@@ -132,11 +137,49 @@ async function createAlbum() {
     albumSaving.value = false;
   }
 }
-interface AlbumCard { id: number; name: string; count: number; cover_id: string | null; has_thumb: number }
+interface AlbumCard { id: number; name: string; count: number; cover_photo_id: string | null; cover_id: string | null; has_thumb: number }
 const albumCards = ref<AlbumCard[]>([]);
 const albumsLoading = ref(false);
 const albumsError = ref('');
 const albumsNote = ref('');
+const coverDialog = ref<HTMLDialogElement>();
+const coverAlbum = ref<AlbumCard>();
+const coverChoice = ref('');
+const coverSaving = ref(false);
+const coverError = ref('');
+const coverOptions = computed(() => {
+  const albumName = coverAlbum.value?.name.trim().toLowerCase();
+  return items.value.filter(item => item.album.trim().toLowerCase() === albumName &&
+    (item.kind !== 'video' || item.has_thumb));
+});
+
+function openAlbumCover(album: AlbumCard) {
+  coverAlbum.value = album;
+  coverChoice.value = album.cover_photo_id ?? '';
+  coverError.value = '';
+  coverDialog.value?.showModal();
+}
+
+async function saveAlbumCover() {
+  if (!coverAlbum.value || coverSaving.value) return;
+  coverSaving.value = true;
+  coverError.value = '';
+  try {
+    const response = await fetch(sitePath(`/api/admin/albums/${coverAlbum.value.id}`), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-Bookers-Upload': '1' },
+      body: JSON.stringify({ coverPhotoId: coverChoice.value || null }),
+    });
+    if (!response.ok) throw new Error((await response.json()).error || 'Could not save the album cover.');
+    coverDialog.value?.close();
+    await loadAlbumCards();
+  } catch (failure) {
+    coverError.value = failure instanceof Error ? failure.message : 'Could not save the album cover.';
+  } finally {
+    coverSaving.value = false;
+  }
+}
+
 const renamingAlbumId = ref<number | null>(null);
 const renamingAlbumName = ref('');
 const renameValue = ref('');
@@ -222,7 +265,9 @@ async function confirmDeleteAlbum() {
   }
 }
 
-watch(view, v => { if (v === 'albums') void loadAlbumCards(); });
+watch(view, activeView => {
+  if (activeView === 'albums') void loadAlbumCards();
+}, { immediate: true });
 
 const place = ref('');
 const uploadPlace = ref<SavedPlace | null>(null);
@@ -378,17 +423,41 @@ async function loadPairing() {
   }
 }
 
-async function unpair(member: { id: number; name: string }) {
-  if (unpairing.value || !window.confirm(`Unpair ${member.name}'s tablet? It will need a new pairing code to show memories again.`)) return;
+async function unpairDevice(device: PairedDevice, memberName: string) {
+  if (unpairing.value || !window.confirm(`Unpair ${device.deviceName || 'this device'} from ${memberName}?`)) return;
   unpairing.value = true;
   pairError.value = '';
   try {
-    paired.value = await accessRequest<typeof paired.value>('unpair', { memberId: String(member.id) });
+    paired.value = await accessRequest<MemberPairing[]>('unpair', { sessionHash: device.sessionHash });
   } catch (failure) {
-    pairError.value = failure instanceof Error ? failure.message : 'Could not unpair the tablet.';
+    pairError.value = failure instanceof Error ? failure.message : 'Could not unpair the device.';
   } finally {
     unpairing.value = false;
   }
+}
+
+async function unpairAll(member: { id: number; name: string }) {
+  if (unpairing.value || !window.confirm(`Unpair all of ${member.name}'s devices?`)) return;
+  unpairing.value = true;
+  pairError.value = '';
+  try {
+    paired.value = await accessRequest<MemberPairing[]>('unpair', { memberId: String(member.id) });
+  } catch (failure) {
+    pairError.value = failure instanceof Error ? failure.message : 'Could not unpair devices.';
+  } finally {
+    unpairing.value = false;
+  }
+}
+
+const renamingDevice = ref('');
+async function renameDevice(device: PairedDevice, newLabel: string) {
+  const label = newLabel.trim();
+  if (label === (device.customLabel || '')) { renamingDevice.value = ''; return; }
+  try {
+    paired.value = await accessRequest<MemberPairing[]>('rename-device', { sessionHash: device.sessionHash, label });
+    device.customLabel = label;
+  } catch { /* keep old label */ }
+  renamingDevice.value = '';
 }
 
 interface FamilyResponse { members: Member[]; themes?: Theme[] }
@@ -406,9 +475,25 @@ function memberThemeColor(m: Member) {
 }
 
 const activeMember = computed(() => members.value.find(m => m.id === selectedMember.value));
+const themeOptions = computed(() => [
+  { value: '', label: 'No theme' },
+  ...themes.value.map(theme => ({ value: String(theme.id), label: theme.name })),
+]);
+const framePhotoSourceOptions = [
+  { value: 'all', label: 'All memories' },
+  { value: 'special', label: 'Special Memories only' },
+];
+const frameTransitionOptions = [
+  { value: 'crossfade', label: 'Crossfade' },
+  { value: 'slide', label: 'Slide' },
+  { value: 'none', label: 'None' },
+];
+
+const memberPairing = computed(() => paired.value.find(p => p.id === selectedMember.value));
 
 async function openMember(id: number) {
   selectedMember.value = id;
+  memberTab.value = 'profile';
   frameSettings.value = null;
   try {
     const response = await fetch(sitePath(`/api/admin/members/${id}/frame`));
@@ -785,7 +870,7 @@ async function publish() {
 </script>
 
 <template>
-  <main class="bookers-admin">
+  <main class="bookers-admin" :class="{ 'admin-library': view === 'manage' || view === 'albums' }">
     <header class="admin-header">
       <button class="admin-brand" type="button" @click="navigate('dashboard')">bookers.</button>
       <button class="admin-sign-out" type="button" @click="signOut">Sign out</button>
@@ -799,21 +884,55 @@ async function publish() {
       <div class="dash-cards">
         <button class="dash-card dash-card-primary" type="button" @click="navigate('share')">
           <Images class="dash-icon" aria-hidden="true" />
-          <strong>Share a memory</strong>
+          <strong>Share a Memory</strong>
           <small>Add photos and videos.</small>
         </button>
         <button class="dash-card dash-card-secondary" type="button" @click="navigate('note')">
           <Mail class="dash-icon" aria-hidden="true" />
-          <strong>Send a special delivery</strong>
+          <strong>Send a Special Message</strong>
           <small>A little something, just for them.</small>
         </button>
+        <button class="dash-card dash-card-content" type="button" @click="navigate('content')">
+          <FolderOpen class="dash-icon" aria-hidden="true" />
+          <strong>Manage Device Content</strong>
+          <small>Organize memories and albums, or update your family location.</small>
+        </button>
+        <button class="dash-card dash-card-family" type="button" @click="navigate('family')">
+          <UsersRound class="dash-icon" aria-hidden="true" />
+          <strong>Family Profiles</strong>
+          <small>Manage family members.</small>
+        </button>
       </div>
-      <div class="dash-grid">
-        <button class="dash-card-small" type="button" @click="navigate('manage')">Manage memories</button>
-        <button class="dash-card-small" type="button" @click="navigate('albums')">Manage albums</button>
-        <button class="dash-card-small" type="button" @click="navigate('location')">Update location</button>
-        <button class="dash-card-small" type="button" @click="navigate('family')">Family profiles</button>
-        <button class="dash-card-small" type="button" @click="navigate('tablets')">Tablet settings</button>
+    </template>
+
+    <template v-else-if="view === 'content'">
+      <button class="admin-back" type="button" @click="goBack"><ArrowLeft /> Back</button>
+      <h1>Manage Device Content</h1>
+      <div class="family-cards content-cards">
+        <button class="family-card" type="button" @click="navigate('manage')">
+          <span class="family-dot content-card-icon"><Images aria-hidden="true" /></span>
+          <span class="family-card-info">
+            <strong>Manage memories</strong>
+            <small>Find and edit shared photos and videos.</small>
+          </span>
+          <ArrowRight class="family-chevron" aria-hidden="true" />
+        </button>
+        <button class="family-card" type="button" @click="navigate('albums')">
+          <span class="family-dot content-card-icon"><FolderOpen aria-hidden="true" /></span>
+          <span class="family-card-info">
+            <strong>Manage albums</strong>
+            <small>Create and organize albums.</small>
+          </span>
+          <ArrowRight class="family-chevron" aria-hidden="true" />
+        </button>
+        <button class="family-card" type="button" @click="navigate('location')">
+          <span class="family-dot content-card-icon"><MapPin aria-hidden="true" /></span>
+          <span class="family-card-info">
+            <strong>Update location</strong>
+            <small>Set where the family appears on the travel map.</small>
+          </span>
+          <ArrowRight class="family-chevron" aria-hidden="true" />
+        </button>
       </div>
     </template>
 
@@ -854,10 +973,14 @@ async function publish() {
 
     <!-- Manage memories -->
     <template v-else-if="view === 'manage'">
-      <button class="admin-back" type="button" @click="goBack"><ArrowLeft /> Back</button>
-      <h1>Manage memories</h1>
-      <p class="admin-subtitle">Search, organize and delete shared photos and videos.</p>
-      <button class="admin-secondary" type="button" @click="navigate('share')">Add memory</button>
+      <button class="admin-back" type="button" @click="navigate('content')"><ArrowLeft /> Back</button>
+      <div class="library-heading">
+        <div>
+          <h1>Manage memories</h1>
+          <p class="admin-subtitle">Search, organize and delete shared photos and videos.</p>
+        </div>
+        <button class="admin-secondary" type="button" @click="navigate('share')">Add memory</button>
+      </div>
       <p v-if="manageNote" class="admin-status" role="status">{{ manageNote }}</p>
       <section class="published">
         <p v-if="libraryError" class="admin-error" role="alert">{{ libraryError }}</p>
@@ -885,24 +1008,29 @@ async function publish() {
           <p v-if="!filtered.length" class="admin-subtle">
             No memories match that search. <button type="button" class="text-button" @click="clearFilters">Clear search</button>
           </p>
-          <ul v-else>
+          <ul v-else class="memory-list">
             <li v-for="item in visible" :key="item.id" :class="{ chosen: selection.includes(item.id) }">
               <input v-if="managing" type="checkbox" class="pick" :aria-label="`Select ${item.caption}`"
                 :checked="selection.includes(item.id)" @change="toggleSelected(item.id)" />
-              <img v-if="item.has_thumb || item.kind === 'photo'" alt="" loading="lazy"
+              <img v-if="item.has_thumb || item.kind === 'photo'" class="memory-preview" alt="" loading="lazy"
                 :src="sitePath(item.has_thumb ? `/api/admin/photos/${item.id}/thumb` : `/api/admin/photos/${item.id}`)" />
               <span v-else class="video-tile"><Video /></span>
-              <div><strong>{{ item.caption }}</strong>
+              <div class="memory-details">
+                <strong>{{ item.caption }}</strong>
                 <p>{{ item.kind === 'video' ? 'Video · ' : '' }}{{ item.sender }} · {{ item.recipients.length === members.length ? 'Everyone' : item.recipients.map(r => r.name).join(', ') }}</p>
                 <div class="album-picker">
                   <span>Album</span>
                   <AdminDropdown :label="`Album for ${item.caption}`" :model-value="currentAlbum(item)"
                     :options="managedAlbums" @update:model-value="changeAlbum(item, $event)" />
                 </div>
-                <button v-if="!managing && editingLocation !== item.id" type="button" class="text-button"
-                  :aria-label="`Edit location for ${item.caption}`" @click="editPlace(item)">
-                  {{ item.location ? 'Edit location' : 'Add location' }}
-                </button>
+                <div v-if="!managing" class="memory-actions">
+                  <button v-if="editingLocation !== item.id" type="button" class="text-button"
+                    :aria-label="`Edit location for ${item.caption}`" @click="editPlace(item)">
+                    {{ item.location ? 'Edit location' : 'Add location' }}
+                  </button>
+                  <button type="button" class="text-button danger" :disabled="deleting" :aria-label="`Delete ${item.caption}`"
+                    @click="deleteMemories([item])">Delete</button>
+                </div>
                 <div v-if="!managing && editingLocation === item.id" class="memory-place-edit">
                   <PlacePicker v-model:query="editLocationQuery" v-model:place="editLocationPlace" v-model:busy="editPlaceBusy"
                     :disabled="editLocationSaving" label="Memory location" />
@@ -910,8 +1038,6 @@ async function publish() {
                   <button type="button" :disabled="editLocationSaving" @click="editingLocation = undefined">Cancel</button>
                   <p v-if="editLocationError" class="admin-error" role="alert">{{ editLocationError }}</p>
                 </div>
-                <button v-if="!managing" type="button" class="row-delete" :disabled="deleting" :aria-label="`Delete ${item.caption}`"
-                  @click="deleteMemories([item])">Delete</button>
               </div>
             </li>
           </ul>
@@ -926,14 +1052,19 @@ async function publish() {
 
     <!-- Manage albums -->
     <template v-else-if="view === 'albums'">
-      <button class="admin-back" type="button" @click="goBack"><ArrowLeft /> Back</button>
-      <h1>Manage albums</h1>
-      <p class="admin-subtitle">Create, rename and organize your albums.</p>
-      <button class="admin-secondary" type="button" @click="openAlbumDialog()">New album</button>
+      <button class="admin-back" type="button" @click="navigate('content')"><ArrowLeft /> Back</button>
+      <div class="library-heading">
+        <div>
+          <h1>Manage albums</h1>
+          <p class="admin-subtitle">Create, rename and organize your albums.</p>
+        </div>
+        <button class="admin-secondary" type="button" @click="openAlbumDialog()">New album</button>
+      </div>
       <p v-if="albumsNote" class="admin-status" role="status">{{ albumsNote }}</p>
       <p v-if="albumsError" class="admin-error" role="alert">{{ albumsError }}</p>
       <p v-if="!albumCards.length && !albumsLoading && !albumsError" class="admin-subtle">No albums yet. Create one above or add an album when sharing a memory.</p>
-      <div v-else class="album-grid">
+      <p v-if="albumsLoading" class="admin-subtle" role="status">Loading albums…</p>
+      <div v-else-if="albumCards.length" class="admin-album-list">
         <div v-for="album in albumCards" :key="album.id" class="album-card">
           <div class="album-cover">
             <img v-if="album.cover_id && album.has_thumb" :src="sitePath(`/api/admin/photos/${album.cover_id}/thumb`)" alt="" loading="lazy" />
@@ -945,6 +1076,7 @@ async function publish() {
             <small>{{ album.count }} {{ album.count === 1 ? 'memory' : 'memories' }}</small>
           </div>
           <div class="album-card-actions">
+            <button type="button" class="text-button" :disabled="!album.cover_id" @click="openAlbumCover(album)">Choose cover</button>
             <button type="button" class="text-button" @click="openRenameAlbum(album)">Rename</button>
             <button type="button" class="text-button danger" @click="openDeleteAlbum(album)">Delete</button>
           </div>
@@ -968,44 +1100,74 @@ async function publish() {
             <ArrowRight class="family-chevron" />
           </button>
         </div>
-        <button class="admin-secondary family-add-btn" type="button" @click="showAddMember">Add family member</button>
+        <button class="admin-secondary family-add-btn" type="button" @click="showAddMember">New Member</button>
       </template>
 
       <template v-else-if="activeMember">
         <h1>{{ activeMember.name }}</h1>
-        <p class="admin-subtitle">Profile and tablet settings</p>
 
-        <section class="admin-section">
-          <h2>Profile</h2>
+        <nav class="member-tabs" role="tablist">
+          <button role="tab" :aria-selected="memberTab === 'profile'" :class="{ active: memberTab === 'profile' }" type="button" @click="memberTab = 'profile'">Profile</button>
+          <button role="tab" :aria-selected="memberTab === 'frame'" :class="{ active: memberTab === 'frame' }" type="button" @click="memberTab = 'frame'">Photo Frame</button>
+          <button role="tab" :aria-selected="memberTab === 'devices'" :class="{ active: memberTab === 'devices' }" type="button" @click="memberTab = 'devices'">Devices</button>
+        </nav>
+
+        <section v-if="memberTab === 'profile'" class="admin-section" role="tabpanel">
           <label>Display name <input :value="activeMember.display_name" type="text" :placeholder="activeMember.name" maxlength="40" @change="(e: Event) => { activeMember!.display_name = (e.target as HTMLInputElement).value; saveFamily({ memberId: String(activeMember!.id), displayName: activeMember!.display_name }); }" /></label>
           <p class="admin-hint">Name used in the tablet greeting.</p>
           <label>WhatsApp number <input :value="activeMember.phone_number" type="tel" placeholder="+15551234567" inputmode="tel" maxlength="20" @change="(e: Event) => { activeMember!.phone_number = (e.target as HTMLInputElement).value; saveFamily({ memberId: String(activeMember!.id), phoneNumber: activeMember!.phone_number }); }" /></label>
           <p class="admin-hint">Photos sent to {{ activeMember.name }}'s phone via Send to Phone.</p>
-          <label>Theme
-            <select :value="activeMember.theme_id ?? ''" @change="(e: Event) => { const val = (e.target as HTMLSelectElement).value; saveFamily({ memberId: String(activeMember!.id), themeId: val || '' }); }">
-              <option value="">No theme</option>
-              <option v-for="t in themes" :key="t.id" :value="t.id">{{ t.name }}</option>
-            </select>
-          </label>
+          <AdminDropdown label="Theme" show-label :options="themeOptions"
+            :model-value="String(activeMember.theme_id ?? '')" :disabled="familySaving"
+            @update:model-value="themeId => saveFamily({ memberId: String(activeMember!.id), themeId })" />
         </section>
 
-        <section v-if="frameSettings" class="admin-section">
-          <h2>Photo frame</h2>
+        <section v-else-if="memberTab === 'frame' && frameSettings" class="admin-section" role="tabpanel">
           <label>Activate after (seconds) <input v-model.number="frameSettings.activate_after" type="number" min="30" max="3600" step="30" @change="saveFrame" /></label>
           <label>Time per photo (seconds) <input v-model.number="frameSettings.time_per_photo" type="number" min="3" max="60" step="1" @change="saveFrame" /></label>
-          <label>Photo source
-            <select v-model="frameSettings.photo_source" @change="saveFrame">
-              <option value="all">All memories</option>
-              <option value="special">Special Memories only</option>
-            </select>
-          </label>
-          <label>Transition
-            <select v-model="frameSettings.transition" @change="saveFrame">
-              <option value="crossfade">Crossfade</option>
-              <option value="slide">Slide</option>
-              <option value="none">None</option>
-            </select>
-          </label>
+          <AdminDropdown v-model="frameSettings.photo_source" label="Photo source" show-label
+            :options="framePhotoSourceOptions" :disabled="frameSaving" @update:model-value="saveFrame" />
+          <AdminDropdown v-model="frameSettings.transition" label="Transition" show-label
+            :options="frameTransitionOptions" :disabled="frameSaving" @update:model-value="saveFrame" />
+        </section>
+
+        <section v-else-if="memberTab === 'devices'" class="admin-section" role="tabpanel">
+          <a class="tablet-preview-link" :href="sitePath(`/?memberId=${activeMember.id}`)" target="_blank" rel="noopener">
+            <Tablet /><span>Preview {{ activeMember.name }}'s Device</span><ArrowRight />
+          </a>
+          <template v-if="memberPairing">
+            <div v-if="memberPairing.devices.length" class="device-list">
+              <h3>Paired devices</h3>
+              <div v-for="d in memberPairing.devices" :key="d.sessionHash" class="device-row">
+                <div class="device-info">
+                  <template v-if="renamingDevice === d.sessionHash">
+                    <input class="device-label-input" type="text" maxlength="60" :value="d.customLabel || ''" placeholder="e.g. Kitchen tablet" @keydown.enter="($event.target as HTMLInputElement).blur()" @keydown.escape="renamingDevice = ''" @blur="renameDevice(d, ($event.target as HTMLInputElement).value)" ref="deviceLabelInput" />
+                  </template>
+                  <template v-else>
+                    <strong class="device-name-row">
+                      <span>{{ d.customLabel || d.deviceName || 'Unknown device' }}</span>
+                      <button type="button" class="device-rename-btn" title="Rename" @click="renamingDevice = d.sessionHash">&#9998;</button>
+                    </strong>
+                    <small v-if="d.customLabel && d.deviceName" class="device-auto-name">{{ d.deviceName }}</small>
+                  </template>
+                  <small v-if="d.paired">Paired {{ new Date(d.paired).toLocaleDateString() }}</small>
+                </div>
+                <button type="button" class="device-unpair" :disabled="unpairing" @click="unpairDevice(d, activeMember.name)">Unpair</button>
+              </div>
+              <div class="device-actions">
+                <button type="button" class="admin-primary tablet-pair-btn" :disabled="pairing" @click="makePairCode(memberPairing)">
+                  Pair another device
+                </button>
+                <button v-if="memberPairing.devices.length > 1" type="button" class="admin-secondary tablet-pair-btn" :disabled="unpairing" @click="unpairAll(memberPairing)">
+                  Unpair all
+                </button>
+              </div>
+            </div>
+            <button v-else type="button" class="admin-primary tablet-pair-btn" :disabled="pairing" @click="makePairCode(memberPairing)">
+              Pair a device
+            </button>
+          </template>
+          <p v-if="pairError" class="admin-error" role="alert">{{ pairError }}</p>
         </section>
 
         <p v-if="familyStatus" class="admin-status" role="status">{{ familyStatus }}</p>
@@ -1014,7 +1176,7 @@ async function publish() {
 
     <!-- Update location -->
     <template v-else-if="view === 'location'">
-      <button class="admin-back" type="button" @click="goBack"><ArrowLeft /> Back</button>
+      <button class="admin-back" type="button" @click="navigate('content')"><ArrowLeft /> Back</button>
       <h1>Update location</h1>
       <p class="admin-subtitle">Set the family's current location for the travel map.</p>
       <div class="family-location-box">
@@ -1030,33 +1192,6 @@ async function publish() {
       </div>
     </template>
 
-    <!-- Tablet settings -->
-    <template v-else-if="view === 'tablets'">
-      <button class="admin-back" type="button" @click="goBack"><ArrowLeft /> Back</button>
-      <h1>Tablet settings</h1>
-      <p class="admin-subtitle">Pair, preview and manage tablets.</p>
-
-      <section class="admin-section">
-        <h2>Tablet previews</h2>
-        <div class="preview-links">
-          <a v-for="m in members" :key="m.id" :href="sitePath(`/?memberId=${m.id}`)" target="_blank" rel="noopener" :aria-label="`Preview ${m.name}`"><Tablet /><span>{{ m.name }}</span><ArrowRight /></a>
-        </div>
-      </section>
-
-      <section class="admin-section">
-        <h2>Pairing</h2>
-        <div v-if="paired.some(m => !m.paired)" class="preview-links">
-          <button v-for="m in paired.filter(m => !m.paired)" :key="m.id" type="button" :disabled="pairing" @click="makePairCode(m)">Pair {{ m.name }}</button>
-        </div>
-        <template v-for="m in paired.filter(m => m.paired)" :key="m.id">
-          <p class="paired-row"><span>{{ m.name }}'s tablet is paired.</span>
-            <button type="button" :disabled="unpairing" @click="unpair(m)">Unpair</button>
-          </p>
-        </template>
-      </section>
-    </template>
-
-    <p v-if="pairError" class="admin-error" role="alert">{{ pairError }}</p>
 
     <dialog ref="albumDialog" class="admin-dialog" aria-labelledby="new-album-title"
       @cancel="albumSaving && $event.preventDefault()">
@@ -1078,7 +1213,7 @@ async function publish() {
     <!-- Add family member dialog -->
     <dialog ref="addMemberDialog" class="admin-dialog" @click.self="closeAddMember">
       <form method="dialog" class="dialog-body" @submit.prevent="addMember">
-        <h2>Add family member</h2>
+        <h2>Add New Member</h2>
         <label>Name <input v-model="newMemberName" type="text" placeholder="e.g. Grandpa Joe" maxlength="40" :disabled="addingMember" autofocus /></label>
         <p v-if="addMemberError" class="admin-error" role="alert">{{ addMemberError }}</p>
         <div class="dialog-actions">
@@ -1096,6 +1231,26 @@ async function publish() {
         <p>Enter this on the tablet within 15 minutes.</p>
         <button type="button" class="admin-primary" @click="pairDialog?.close()">Done</button>
       </div>
+    </dialog>
+
+    <dialog ref="coverDialog" class="admin-dialog" @cancel="coverSaving && $event.preventDefault()">
+      <form class="dialog-body" @submit.prevent="saveAlbumCover">
+        <h2>Choose a cover for {{ coverAlbum?.name }}</h2>
+        <button type="button" class="admin-secondary" :aria-pressed="!coverChoice"
+          :disabled="coverSaving" @click="coverChoice = ''">Use automatic cover</button>
+        <div class="album-cover-options">
+          <button v-for="item in coverOptions" :key="item.id" type="button" :aria-pressed="coverChoice === item.id"
+            :disabled="coverSaving" @click="coverChoice = item.id">
+            <img :src="sitePath(`/api/admin/photos/${item.id}${item.has_thumb ? '/thumb' : ''}`)" alt="" loading="lazy" />
+            <span>{{ item.caption }}</span>
+          </button>
+        </div>
+        <p v-if="coverError" class="admin-error" role="alert">{{ coverError }}</p>
+        <div class="dialog-actions">
+          <button type="button" class="admin-secondary" :disabled="coverSaving" @click="coverDialog?.close()">Cancel</button>
+          <button type="submit" class="admin-primary" :disabled="coverSaving">{{ coverSaving ? 'Saving…' : 'Save cover' }}</button>
+        </div>
+      </form>
     </dialog>
 
     <!-- Rename album dialog -->
