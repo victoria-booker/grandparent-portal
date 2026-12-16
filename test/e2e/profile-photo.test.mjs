@@ -28,6 +28,8 @@ describe('configuring the Call Z portrait', { skip: !chromePath && 'Chrome not f
 
   it('lets an admin upload a picture and resets the tablet without changing the Call Z action', async () => {
     assert.match(await source(), /photos\/z\.jpg$/);
+    assert(await admin.ev("getComputedStyle(document.querySelector('.call-z-mini-preview')).borderTopLeftRadius !== '0px'"));
+    assert.equal(await admin.ev("getComputedStyle(document.querySelector('.call-z-mini-preview .call-station')).borderTopWidth"), '0px');
     await admin.chooseFile(file);
     await admin.waitForText('Your new photo is not saved yet.');
     assert.match(await source(), /photos\/z\.jpg$/);

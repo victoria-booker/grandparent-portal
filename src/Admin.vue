@@ -1283,13 +1283,16 @@ async function publish() {
       <h1>Call Z profile photo</h1>
       <p class="admin-subtitle">Shown above Call Z on every family tablet.</p>
       <section class="call-z-photo-settings">
-        <div class="call-z-mini-preview" aria-label="Call Z dashboard preview">
-          <div class="call-station">
-            <img :src="displayedCallZPhoto" :alt="callZPhotoDraft ? 'Selected Call Z profile photo' : 'Current Call Z profile photo'" />
-            <span class="call-station-preview-button"><Video aria-hidden="true" /> Call Z</span>
+        <div class="call-z-preview-wrap">
+          <small class="call-z-preview-label">Dashboard preview</small>
+          <div class="call-z-mini-preview" aria-label="Call Z dashboard preview">
+            <div class="call-station">
+              <img :src="displayedCallZPhoto" :alt="callZPhotoDraft ? 'Selected Call Z profile photo' : 'Current Call Z profile photo'" />
+              <span class="call-station-preview-button"><Video aria-hidden="true" /> Call Z</span>
+            </div>
           </div>
         </div>
-        <div>
+        <div class="call-z-picker">
           <AdminMediaPicker accept="image/jpeg,image/png,image/webp" label="Change Call Z profile photo"
             title="Choose photo" :hint="callZPhotoChecking ? 'Checking…' : 'JPEG, PNG or WebP, up to 12 MB'"
             :disabled="callZPhotoBusy || callZPhotoChecking" @select="files => files[0] && chooseCallZPhoto(files[0])" />
