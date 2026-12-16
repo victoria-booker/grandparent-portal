@@ -35,7 +35,7 @@ const videoTypes = ['video/mp4', 'video/quicktime', 'video/webm'];
 const maxPhotoMb = 12;
 const maxVideoMb = 150;
 const NEW_ALBUM = '__new__';
-type AdminView = 'dashboard' | 'share' | 'note' | 'content' | 'manage' | 'albums' | 'family' | 'location';
+type AdminView = 'dashboard' | 'share' | 'note' | 'content' | 'manage' | 'albums' | 'family' | 'location' | 'profile-photo';
 function viewFromPath(path: string): AdminView {
   if (path.startsWith('/admin/share')) return 'share';
   if (path.startsWith('/admin/note')) return 'note';
@@ -44,6 +44,7 @@ function viewFromPath(path: string): AdminView {
   if (path.startsWith('/admin/albums')) return 'albums';
   if (path.startsWith('/admin/family')) return 'family';
   if (path.startsWith('/admin/location')) return 'location';
+  if (path.startsWith('/admin/profile-photo')) return 'profile-photo';
   if (path.startsWith('/admin/tablets')) return 'family';
   return 'dashboard';
 }
@@ -1222,7 +1223,33 @@ async function publish() {
           </span>
           <ArrowRight class="family-chevron" aria-hidden="true" />
         </button>
+        <button class="family-card" type="button" @click="navigate('profile-photo')">
+          <span class="family-dot content-card-icon"><UserRound aria-hidden="true" /></span>
+          <span class="family-card-info">
+            <strong>Call Z profile photo</strong>
+            <small>Change the picture above Call Z.</small>
+          </span>
+          <ArrowRight class="family-chevron" aria-hidden="true" />
+        </button>
       </div>
+    </template>
+
+    <template v-else-if="view === 'profile-photo'">
+      <button class="admin-back" type="button" @click="navigate('content')"><ArrowLeft /> Back</button>
+      <h1>Call Z profile photo</h1>
+      <p class="admin-subtitle">Shown above Call Z on every family tablet.</p>
+      <section class="call-z-photo-settings">
+        <img :src="callZPhotoUrl" alt="Current Call Z profile photo" class="call-z-photo-preview" />
+        <div>
+          <AdminMediaPicker accept="image/jpeg,image/png,image/webp" label="Change Call Z profile photo"
+            title="Change photo" :hint="callZPhotoBusy ? 'Saving…' : 'JPEG, PNG or WebP, up to 12 MB'"
+            :disabled="callZPhotoBusy" @select="files => files[0] && updateCallZPhoto(files[0])" />
+          <button v-if="callZPhotoVersion" type="button" class="admin-secondary" :disabled="callZPhotoBusy"
+            @click="updateCallZPhoto(null)">Restore default photo</button>
+        </div>
+      </section>
+      <p v-if="callZPhotoError" class="admin-error" role="alert">{{ callZPhotoError }}</p>
+      <p v-if="callZPhotoStatus" class="admin-status" role="status">{{ callZPhotoStatus }}</p>
     </template>
 
     <!-- Share a memory -->
@@ -1415,21 +1442,6 @@ async function publish() {
           </button>
         </div>
         <button class="admin-primary family-add-btn" type="button" @click="showAddMember">New Member</button>
-        <hr class="admin-divider" />
-        <h2>Call Z profile photo</h2>
-        <p class="admin-subtitle">Shown above Call Z on every family tablet.</p>
-        <section class="call-z-photo-settings">
-          <img :src="callZPhotoUrl" alt="Current Call Z profile photo" class="call-z-photo-preview" />
-          <div>
-            <AdminMediaPicker accept="image/jpeg,image/png,image/webp" label="Change Call Z profile photo"
-              title="Change photo" :hint="callZPhotoBusy ? 'Saving…' : 'JPEG, PNG or WebP, up to 12 MB'"
-              :disabled="callZPhotoBusy" @select="files => files[0] && updateCallZPhoto(files[0])" />
-            <button v-if="callZPhotoVersion" type="button" class="admin-secondary" :disabled="callZPhotoBusy"
-              @click="updateCallZPhoto(null)">Restore default photo</button>
-          </div>
-        </section>
-        <p v-if="callZPhotoError" class="admin-error" role="alert">{{ callZPhotoError }}</p>
-        <p v-if="callZPhotoStatus" class="admin-status" role="status">{{ callZPhotoStatus }}</p>
       </template>
 
       <template v-else-if="activeMember">

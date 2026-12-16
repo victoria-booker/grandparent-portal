@@ -16,7 +16,9 @@ describe('configuring the Call Z portrait', { skip: !chromePath && 'Chrome not f
     browser = await launchBrowser();
     admin = await browser.newPage({ viewport: viewports.phone, cookie });
     tablet = await browser.newPage({ viewport: viewports.tablet, cookie: tabletCookie });
-    await admin.goto(app.url + '/admin/family', 'Call Z profile photo');
+    await admin.goto(app.url + '/admin/content', 'Manage Device Content');
+    await admin.click('Call Z profile photo');
+    await admin.waitForText('Shown above Call Z on every family tablet.');
     await tablet.goto(app.url + '/', 'Call Z');
   });
   after(async () => { await browser?.close(); await app?.stop(); });
