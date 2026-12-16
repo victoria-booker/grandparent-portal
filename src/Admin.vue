@@ -626,13 +626,23 @@ async function renameDevice(device: PairedDevice, newLabel: string) {
   renamingDevice.value = '';
 }
 
-interface FamilyResponse { members: Member[]; themes?: Theme[]; timezone?: string; departure_date?: string; destination_name?: string; destination_timezone?: string; destinationPlace?: SavedPlace | null; has_cover?: boolean; callZPhotoVersion?: string | null }
+interface CallZPhotoCrop { adjustable: boolean; x: number; y: number }
+interface FamilyResponse { members: Member[]; themes?: Theme[]; timezone?: string; departure_date?: string; destination_name?: string; destination_timezone?: string; destinationPlace?: SavedPlace | null; has_cover?: boolean; callZPhotoVersion?: string | null; callZPhotoCrop?: CallZPhotoCrop }
 
 const callZPhotoVersion = ref<string | null>(null);
 const callZPhotoBusy = ref(false);
 const callZPhotoChecking = ref(false);
 const callZPhotoDraft = ref<File | null>(null);
 const callZPhotoDraftUrl = ref('');
+const callZPhotoCrop = ref<CallZPhotoCrop>({ adjustable: false, x: 50, y: 50 });
+const callZAdjusting = ref(false);
+const callZCropX = ref(50);
+const callZCropY = ref(50);
+const callZDragging = ref(false);
+const editingCallZPhoto = computed(() => Boolean(callZPhotoDraft.value) || callZAdjusting.value);
+const callZPosition = computed(() => editingCallZPhoto.value ? `${callZCropX.value}% ${callZCropY.value}%` : '50% 50%');
+let callZDrag: { pointer: number; startX: number; startY: number; positionX: number; positionY: number; overflowX: number; overflowY: number } | undefined;
+
 let callZPhotoSelection = 0;
 const callZPhotoError = ref('');
 const { message: callZPhotoStatus, show: showCallZPhotoStatus, clear: clearCallZPhotoStatus } = useAdminSuccess();
@@ -640,7 +650,63 @@ const callZPhotoUrl = computed(() => callZPhotoVersion.value
   ? sitePath(`/api/settings/profile-photo?v=${encodeURIComponent(callZPhotoVersion.value)}`)
   : photo('z'));
 
-const displayedCallZPhoto = computed(() => callZPhotoDraftUrl.value || callZPhotoUrl.value);
+const displayedCallZPhoto = computed(() => callZPhotoDraftUrl.value || (callZAdjusting.value
+  ? sitePath(`/api/admin/settings/profile-photo/source?v=${encodeURIComponent(callZPhotoVersion.value || '')}`)
+  : callZPhotoUrl.value));
+
+function centerCallZPhoto() {
+  callZCropX.value = 50;
+  callZCropY.value = 50;
+}
+
+function adjustSavedCallZPhoto() {
+  if (!callZPhotoCrop.value.adjustable || callZPhotoBusy.value) return;
+  callZCropX.value = callZPhotoCrop.value.x;
+  callZCropY.value = callZPhotoCrop.value.y;
+  callZAdjusting.value = true;
+  clearCallZPhotoStatus();
+  callZPhotoError.value = '';
+}
+
+function positionCallZPhoto(x: number, y: number) {
+  callZCropX.value = Math.round(Math.min(100, Math.max(0, x)));
+  callZCropY.value = Math.round(Math.min(100, Math.max(0, y)));
+}
+
+function startCallZDrag(event: PointerEvent) {
+  if (!editingCallZPhoto.value || callZPhotoBusy.value || !event.isPrimary || event.button !== 0) return;
+  const image = event.currentTarget as HTMLImageElement;
+  const overflow = coverOverflow(image);
+  if (overflow.x < 1 && overflow.y < 1) return;
+  image.focus({ preventScroll: true });
+  image.setPointerCapture(event.pointerId);
+  callZDrag = { pointer: event.pointerId, startX: event.clientX, startY: event.clientY,
+    positionX: callZCropX.value, positionY: callZCropY.value, overflowX: overflow.x, overflowY: overflow.y };
+  callZDragging.value = true;
+}
+
+function moveCallZDrag(event: PointerEvent) {
+  if (!callZDrag || callZDrag.pointer !== event.pointerId || callZPhotoBusy.value) return;
+  const { startX, startY, positionX, positionY, overflowX, overflowY } = callZDrag;
+  positionCallZPhoto(positionX - (overflowX >= 1 ? (event.clientX - startX) * 100 / overflowX : 0),
+    positionY - (overflowY >= 1 ? (event.clientY - startY) * 100 / overflowY : 0));
+}
+
+function stopCallZDrag() {
+  callZDrag = undefined;
+  callZDragging.value = false;
+}
+
+function moveCallZWithKey(event: KeyboardEvent) {
+  if (!editingCallZPhoto.value || callZPhotoBusy.value) return;
+  const directions: Record<string, [number, number]> = { ArrowLeft: [5, 0], ArrowRight: [-5, 0], ArrowUp: [0, 5], ArrowDown: [0, -5] };
+  const direction = directions[event.key];
+  if (!direction) return;
+  event.preventDefault();
+  const overflow = coverOverflow(event.currentTarget as HTMLImageElement);
+  positionCallZPhoto(callZCropX.value + (overflow.x >= 1 ? direction[0] : 0), callZCropY.value + (overflow.y >= 1 ? direction[1] : 0));
+}
+
 
 function discardCallZPhoto() {
   callZPhotoSelection++;
@@ -648,6 +714,9 @@ function discardCallZPhoto() {
   callZPhotoDraft.value = null;
   callZPhotoDraftUrl.value = '';
   callZPhotoChecking.value = false;
+  callZAdjusting.value = false;
+  stopCallZDrag();
+  centerCallZPhoto();
 }
 
 async function chooseCallZPhoto(file: File) {
@@ -668,6 +737,8 @@ async function chooseCallZPhoto(file: File) {
     if (callZPhotoDraftUrl.value) URL.revokeObjectURL(callZPhotoDraftUrl.value);
     callZPhotoDraft.value = file;
     callZPhotoDraftUrl.value = url;
+    callZAdjusting.value = false;
+    centerCallZPhoto();
   } catch {
     URL.revokeObjectURL(url);
     if (selection === callZPhotoSelection) callZPhotoError.value = 'This image could not be opened.';
@@ -679,7 +750,7 @@ async function chooseCallZPhoto(file: File) {
 watch(view, active => { if (active !== 'profile-photo') discardCallZPhoto(); });
 onUnmounted(discardCallZPhoto);
 
-async function updateCallZPhoto(file: File | null) {
+async function updateCallZPhoto(file: File | null, adjustOnly = false) {
   if (callZPhotoBusy.value) return;
   callZPhotoError.value = '';
   clearCallZPhotoStatus();
@@ -689,16 +760,19 @@ async function updateCallZPhoto(file: File | null) {
   }
   callZPhotoBusy.value = true;
   try {
-    const response = await fetch(sitePath('/api/admin/settings/profile-photo'), {
-      method: file ? 'POST' : 'DELETE',
+    const params = new URLSearchParams({ x: String(callZCropX.value), y: String(callZCropY.value) });
+    if (adjustOnly) params.set('version', callZPhotoVersion.value || '');
+    const response = await fetch(sitePath(`/api/admin/settings/profile-photo?${params}`), {
+      method: file ? 'POST' : adjustOnly ? 'PATCH' : 'DELETE',
       headers: { 'X-Bookers-Upload': '1', ...(file ? { 'Content-Type': file.type } : {}) },
       body: file ?? undefined,
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || 'Could not save the profile photo.');
     callZPhotoVersion.value = data.callZPhotoVersion ?? null;
+    callZPhotoCrop.value = data.callZPhotoCrop ?? { adjustable: false, x: 50, y: 50 };
     discardCallZPhoto();
-    showCallZPhotoStatus(file ? 'Profile photo updated.' : 'Default photo restored.');
+    showCallZPhotoStatus(file || adjustOnly ? 'Profile photo updated.' : 'Default photo restored.');
   } catch (err) {
     callZPhotoError.value = err instanceof Error ? err.message : 'Could not save the profile photo.';
   } finally {
@@ -773,6 +847,7 @@ function applyFamily(data: FamilyResponse) {
   if (data.destination_timezone !== undefined) tripDestinationTimezone.value = data.destination_timezone;
   if (data.has_cover !== undefined) tripHasCover.value = data.has_cover;
   if (data.callZPhotoVersion !== undefined) callZPhotoVersion.value = data.callZPhotoVersion;
+  if (data.callZPhotoCrop !== undefined) callZPhotoCrop.value = data.callZPhotoCrop;
   hasSavedTrip.value = Boolean(data.departure_date || data.destination_name);
 }
 
@@ -1287,7 +1362,13 @@ async function publish() {
           <small class="call-z-preview-label">Dashboard preview</small>
           <div class="call-z-mini-preview" aria-label="Call Z dashboard preview">
             <div class="call-station">
-              <img :src="displayedCallZPhoto" :alt="callZPhotoDraft ? 'Selected Call Z profile photo' : 'Current Call Z profile photo'" />
+              <img :src="displayedCallZPhoto" :style="{ objectPosition: callZPosition }"
+                :class="{ 'adjustable-portrait': editingCallZPhoto, dragging: callZDragging }"
+                :alt="editingCallZPhoto ? 'Adjust Call Z profile photo' : 'Current Call Z profile photo'"
+                draggable="false" :tabindex="editingCallZPhoto ? 0 : undefined"
+                :aria-describedby="editingCallZPhoto ? 'call-z-adjust-hint' : undefined"
+                @pointerdown="startCallZDrag" @pointermove="moveCallZDrag" @lostpointercapture="stopCallZDrag"
+                @keydown="moveCallZWithKey" />
               <span class="call-station-preview-button"><Video aria-hidden="true" /> Call Z</span>
             </div>
           </div>
@@ -1296,12 +1377,18 @@ async function publish() {
           <AdminMediaPicker accept="image/jpeg,image/png,image/webp" label="Change Call Z profile photo"
             title="Choose photo" :hint="callZPhotoChecking ? 'Checking…' : 'JPEG, PNG or WebP, up to 12 MB'"
             :disabled="callZPhotoBusy || callZPhotoChecking" @select="files => files[0] && chooseCallZPhoto(files[0])" />
+          <button v-if="callZPhotoCrop.adjustable && !editingCallZPhoto" type="button" class="admin-secondary call-z-adjust-button"
+            :disabled="callZPhotoBusy || callZPhotoChecking" @click="adjustSavedCallZPhoto">Adjust photo</button>
         </div>
       </section>
-      <p v-if="callZPhotoDraft" class="admin-subtle call-z-draft-hint">Your new photo is not saved yet.</p>
-      <div v-if="callZPhotoDraft" class="call-z-photo-actions">
+      <div v-if="editingCallZPhoto" class="call-z-crop-tools">
+        <small id="call-z-adjust-hint">Drag the photo or use arrow keys to reposition.</small>
+        <button type="button" class="text-button" :disabled="callZPhotoBusy || (callZCropX === 50 && callZCropY === 50)" @click="centerCallZPhoto">Center</button>
+      </div>
+      <p v-if="editingCallZPhoto" class="admin-subtle call-z-draft-hint">{{ callZPhotoDraft ? 'Your new photo is not saved yet.' : 'Your adjustments are not saved yet.' }}</p>
+      <div v-if="editingCallZPhoto" class="call-z-photo-actions">
         <button type="button" class="admin-secondary" :disabled="callZPhotoBusy || callZPhotoChecking" @click="discardCallZPhoto">Cancel</button>
-        <button type="button" class="admin-primary" :disabled="callZPhotoBusy || callZPhotoChecking" @click="updateCallZPhoto(callZPhotoDraft)">
+        <button type="button" class="admin-primary" :disabled="callZPhotoBusy || callZPhotoChecking" @click="updateCallZPhoto(callZPhotoDraft, callZAdjusting)">
           {{ callZPhotoBusy ? 'Saving…' : 'Save photo' }}
         </button>
       </div>

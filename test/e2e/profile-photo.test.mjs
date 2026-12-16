@@ -38,6 +38,10 @@ describe('configuring the Call Z portrait', { skip: !chromePath && 'Chrome not f
     assert.equal(await admin.ev("document.querySelector('.call-z-mini-preview .call-station-preview-button').innerText.trim()"), 'Call Z');
     await waitFor(async () => (await admin.ev("document.querySelector('.call-z-mini-preview img').naturalWidth")) === 800,
       { message: 'selected image to render in the inline preview' });
+    await admin.ev("document.querySelector('.call-z-mini-preview img').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowLeft', bubbles:true}))");
+    assert.equal(await admin.ev("document.querySelector('.call-z-mini-preview img').style.objectPosition"), '55% 50%');
+    await admin.click('Center');
+    assert.equal(await admin.ev("document.querySelector('.call-z-mini-preview img').style.objectPosition"), '50% 50%');
     await admin.click('Cancel');
     assert.match(await previewSource(), /photos\/z\.jpg$/);
     assert.match(await source(), /photos\/z\.jpg$/);
@@ -48,6 +52,10 @@ describe('configuring the Call Z portrait', { skip: !chromePath && 'Chrome not f
     await waitFor(async () => /api\/settings\/profile-photo\?v=/.test(await source()) && await loaded(),
       { timeout: 45000, message: 'new portrait on the paired tablet' });
     assert.ok((await tablet.text()).includes('Call Z'));
+    await admin.click('Adjust photo');
+    await admin.waitForText('Your adjustments are not saved yet.');
+    assert.match(await previewSource(), /profile-photo\/source/);
+    await admin.click('Cancel');
     await admin.click('Restore default photo');
     await admin.waitForText('Default photo restored.');
     await waitFor(async () => /photos\/z\.jpg$/.test(await source()) && await loaded(),

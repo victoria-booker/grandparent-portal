@@ -39,9 +39,18 @@ export function createSettingsRepository(db) {
       return db.prepare('SELECT call_z_photo AS bytes FROM family_settings WHERE id = 1').get()?.bytes ?? null;
     },
 
-    setCallZPhoto(bytes) {
-      const version = bytes ? createHash('sha256').update(bytes).digest('hex') : null;
-      db.prepare('UPDATE family_settings SET call_z_photo = ?, call_z_photo_version = ? WHERE id = 1').run(bytes, version);
+    getCallZPhotoCrop() {
+      const row = db.prepare('SELECT call_z_photo_source IS NOT NULL AS adjustable, call_z_photo_x AS x, call_z_photo_y AS y FROM family_settings WHERE id = 1').get();
+      return { adjustable: Boolean(row?.adjustable), x: row?.x ?? 50, y: row?.y ?? 50 };
+    },
+
+    getCallZPhotoSource() {
+      return db.prepare('SELECT call_z_photo_source AS bytes FROM family_settings WHERE id = 1').get()?.bytes ?? null;
+    },
+
+    setCallZPhoto(bytes, source = null, x = 50, y = 50) {
+      const version = bytes ? createHash('sha256').update(bytes).update(source ?? bytes).update(`:${x}:${y}`).digest('hex') : null;
+      db.prepare('UPDATE family_settings SET call_z_photo = ?, call_z_photo_version = ?, call_z_photo_source = ?, call_z_photo_x = ?, call_z_photo_y = ? WHERE id = 1').run(bytes, version, source, x, y);
       return version;
     },
 
