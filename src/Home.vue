@@ -42,6 +42,10 @@ const tripDestinationTimezone = ref('');
 const tripDestinationPlace = ref<SavedPlace | null>(null);
 const tripTimezone = ref(texas);
 const tripHasCover = ref(false);
+const callZPhotoVersion = ref<string | null>(null);
+const callZPhotoUrl = computed(() => callZPhotoVersion.value
+  ? sitePath(`/api/settings/profile-photo?v=${encodeURIComponent(callZPhotoVersion.value)}`)
+  : photo('z'));
 const themeName = computed(() => theme.value?.name.toLowerCase());
 const themeStyle = computed(() => {
   if (!theme.value || themeName.value === 'blue' || themeName.value === 'purple') return undefined;
@@ -613,6 +617,7 @@ async function loadSettings() {
       const data = await response.json();
       whatsappNumber.value = data.whatsapp || '';
       displayName.value = data.displayName || '';
+      callZPhotoVersion.value = data.callZPhotoVersion ?? null;
       theme.value = data.theme ?? null;
       if (data.trip) {
         tripDepartureDate.value = data.trip.departureDate || '';
@@ -742,7 +747,7 @@ onUnmounted(() => {
         <button :aria-current="isTravelView ? 'page' : undefined" @click="openTravelMap()"><MapIcon /> Our Travels</button>
       </nav>
       <div class="call-station">
-        <img :src="photo('z')" alt="Sample portrait of Z" />
+        <img :src="callZPhotoUrl" alt="Portrait of Z" @error="callZPhotoVersion = null" />
         <button :disabled="callQuietHours" :title="callQuietHours ? 'Available after 7 AM' : ''" @click="callZ()"><Video /> Call Z</button>
       </div>
     </aside>
@@ -1015,4 +1020,5 @@ onUnmounted(() => {
     </Transition>
   </div>
 </template>
+
 

@@ -85,12 +85,12 @@ svg { width: 1.15em; height: 1.15em; flex: none; }
 .brand strong { display: block; font-size: calc(3 * var(--u)); }
 .brand small { display: block; margin-top: .55em; font-size: .71em; color: #d6dfec; }
 nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: .65em; margin-top: calc(3.3 * var(--u)); }
-nav a, nav button, .call-station button, .mail, .album-heading a, .location-info a {
+nav a, nav button, .call-station button, .call-station-preview-button, .mail, .album-heading a, .location-info a {
   display: flex;
   align-items: center;
   gap: .55em;
 }
-nav a, nav button, .call-station button, .mail {
+nav a, nav button, .call-station button, .call-station-preview-button, .mail {
   border-radius: calc(1.15 * var(--u));
   padding: .9em .65em;
   white-space: nowrap;
@@ -98,8 +98,8 @@ nav a, nav button, .call-station button, .mail {
 nav a, nav button { font-size: .94em; color: inherit; text-align: left; background: transparent; }
 nav [aria-current], nav button:hover { background: var(--selected); }
 .call-station { margin-top: auto; border-top: 1px solid #8290a3; padding-top: calc(1.75 * var(--u)); }
-.call-station img { width: calc(8.6 * var(--u)); height: auto; aspect-ratio: 1; border-radius: 50%; margin: 0 auto calc(1.35 * var(--u)); }
-.call-station button { width: 100%; padding: .68em; justify-content: center; background: var(--action); color: white; }
+.call-station img { width: calc(8.6 * var(--u)); height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 50%; margin: 0 auto calc(1.35 * var(--u)); }
+.call-station button, .call-station-preview-button { width: 100%; padding: .68em; justify-content: center; background: var(--action); color: white; }
 .call-station button:disabled { opacity: .4; cursor: default; }
 
 .dashboard > main { display: grid; min-height: 0; grid-template-rows: 11% minmax(0, 1fr) 25%; gap: calc(1.42 * var(--u)); }
@@ -196,8 +196,8 @@ dialog button { border-radius: .5em; background: var(--action); color: white; pa
   .dashboard { --u: 1.5vw; min-height: 100dvh; height: auto; grid-template-columns: 1fr; }
   .sidebar { flex-direction: row; align-items: center; justify-content: space-between; gap: .6em; }
   nav { display: flex; gap: .25em; margin: 0; }
-  .call-station { margin: 0; padding: 0; border: 0; }
-  .call-station img { display: none; }
+  .dashboard .call-station { margin: 0; padding: 0; border: 0; }
+  .dashboard .call-station img { display: none; }
   .dashboard > main { grid-template-rows: auto auto auto; }
   .feature-row { grid-template-columns: 1fr; }
   .hero-photo { height: 55vw; }
@@ -247,9 +247,9 @@ dialog button { border-radius: .5em; background: var(--action); color: white; pa
     padding: .35em .2em;
     gap: .25em;
   }
-  .call-station { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; border: 0; }
-  .call-station img { display: block; width: 38px; margin: 0; }
-  .call-station button { width: auto; min-height: 44px; padding: .5em .65em; }
+  .dashboard .call-station { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; border: 0; }
+  .dashboard .call-station img { display: block; width: 38px; margin: 0; }
+  .dashboard .call-station button { width: auto; min-height: 44px; padding: .5em .65em; }
 
   .dashboard > main { grid-template-rows: auto auto minmax(min-content, 1fr); gap: 14px; }
   .top { align-items: center; padding-top: 0; gap: 8px; }
@@ -716,4 +716,3 @@ dialog .mailbox-more {
   color: #fff;
 }
 [aria-pressed="true"] .album-select-mark { background: var(--action); }
-

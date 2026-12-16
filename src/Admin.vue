@@ -11,7 +11,7 @@ import PlacePicker from './PlacePicker.vue';
 import RecipientDropdown from './RecipientDropdown.vue';
 import type { SavedPlace, TravelSettings } from './travels';
 import { currentTravelPlace, shortPlaceLabel } from './travels';
-import { texas } from './demo';
+import { photo, texas } from './demo';
 import { travelRequest } from './travelApi';
 import { drawThumb, videoPoster } from './videoPoster';
 import { useAdminSuccess } from './useAdminSuccess';
@@ -35,7 +35,7 @@ const videoTypes = ['video/mp4', 'video/quicktime', 'video/webm'];
 const maxPhotoMb = 12;
 const maxVideoMb = 150;
 const NEW_ALBUM = '__new__';
-type AdminView = 'dashboard' | 'share' | 'note' | 'content' | 'manage' | 'albums' | 'family' | 'location';
+type AdminView = 'dashboard' | 'share' | 'note' | 'content' | 'manage' | 'albums' | 'family' | 'location' | 'profile-photo';
 function viewFromPath(path: string): AdminView {
   if (path.startsWith('/admin/share')) return 'share';
   if (path.startsWith('/admin/note')) return 'note';
@@ -44,6 +44,7 @@ function viewFromPath(path: string): AdminView {
   if (path.startsWith('/admin/albums')) return 'albums';
   if (path.startsWith('/admin/family')) return 'family';
   if (path.startsWith('/admin/location')) return 'location';
+  if (path.startsWith('/admin/profile-photo')) return 'profile-photo';
   if (path.startsWith('/admin/tablets')) return 'family';
   return 'dashboard';
 }
@@ -625,7 +626,85 @@ async function renameDevice(device: PairedDevice, newLabel: string) {
   renamingDevice.value = '';
 }
 
-interface FamilyResponse { members: Member[]; themes?: Theme[]; timezone?: string; departure_date?: string; destination_name?: string; destination_timezone?: string; destinationPlace?: SavedPlace | null; has_cover?: boolean }
+interface FamilyResponse { members: Member[]; themes?: Theme[]; timezone?: string; departure_date?: string; destination_name?: string; destination_timezone?: string; destinationPlace?: SavedPlace | null; has_cover?: boolean; callZPhotoVersion?: string | null }
+
+const callZPhotoVersion = ref<string | null>(null);
+const callZPhotoBusy = ref(false);
+const callZPhotoChecking = ref(false);
+const callZPhotoDraft = ref<File | null>(null);
+const callZPhotoDraftUrl = ref('');
+let callZPhotoSelection = 0;
+const callZPhotoError = ref('');
+const { message: callZPhotoStatus, show: showCallZPhotoStatus, clear: clearCallZPhotoStatus } = useAdminSuccess();
+const callZPhotoUrl = computed(() => callZPhotoVersion.value
+  ? sitePath(`/api/settings/profile-photo?v=${encodeURIComponent(callZPhotoVersion.value)}`)
+  : photo('z'));
+
+const displayedCallZPhoto = computed(() => callZPhotoDraftUrl.value || callZPhotoUrl.value);
+
+function discardCallZPhoto() {
+  callZPhotoSelection++;
+  if (callZPhotoDraftUrl.value) URL.revokeObjectURL(callZPhotoDraftUrl.value);
+  callZPhotoDraft.value = null;
+  callZPhotoDraftUrl.value = '';
+  callZPhotoChecking.value = false;
+}
+
+async function chooseCallZPhoto(file: File) {
+  callZPhotoError.value = '';
+  clearCallZPhotoStatus();
+  if (!photoTypes.includes(file.type) || file.size > maxPhotoMb * 1024 * 1024) {
+    callZPhotoError.value = 'Choose a JPEG, PNG, or WebP image up to 12 MB.';
+    return;
+  }
+  const selection = ++callZPhotoSelection;
+  const url = URL.createObjectURL(file);
+  callZPhotoChecking.value = true;
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    if (selection !== callZPhotoSelection) { URL.revokeObjectURL(url); return; }
+    if (callZPhotoDraftUrl.value) URL.revokeObjectURL(callZPhotoDraftUrl.value);
+    callZPhotoDraft.value = file;
+    callZPhotoDraftUrl.value = url;
+  } catch {
+    URL.revokeObjectURL(url);
+    if (selection === callZPhotoSelection) callZPhotoError.value = 'This image could not be opened.';
+  } finally {
+    if (selection === callZPhotoSelection) callZPhotoChecking.value = false;
+  }
+}
+
+watch(view, active => { if (active !== 'profile-photo') discardCallZPhoto(); });
+onUnmounted(discardCallZPhoto);
+
+async function updateCallZPhoto(file: File | null) {
+  if (callZPhotoBusy.value) return;
+  callZPhotoError.value = '';
+  clearCallZPhotoStatus();
+  if (file && (!photoTypes.includes(file.type) || file.size > maxPhotoMb * 1024 * 1024)) {
+    callZPhotoError.value = 'Choose a JPEG, PNG, or WebP image up to 12 MB.';
+    return;
+  }
+  callZPhotoBusy.value = true;
+  try {
+    const response = await fetch(sitePath('/api/admin/settings/profile-photo'), {
+      method: file ? 'POST' : 'DELETE',
+      headers: { 'X-Bookers-Upload': '1', ...(file ? { 'Content-Type': file.type } : {}) },
+      body: file ?? undefined,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Could not save the profile photo.');
+    callZPhotoVersion.value = data.callZPhotoVersion ?? null;
+    discardCallZPhoto();
+    showCallZPhotoStatus(file ? 'Profile photo updated.' : 'Default photo restored.');
+  } catch (err) {
+    callZPhotoError.value = err instanceof Error ? err.message : 'Could not save the profile photo.';
+  } finally {
+    callZPhotoBusy.value = false;
+  }
+}
 
 const tripDepartureDate = ref('');
 const tripDestinationName = ref('');
@@ -693,6 +772,7 @@ function applyFamily(data: FamilyResponse) {
   if (data.destinationPlace !== undefined) tripDestPlace.value = data.destinationPlace;
   if (data.destination_timezone !== undefined) tripDestinationTimezone.value = data.destination_timezone;
   if (data.has_cover !== undefined) tripHasCover.value = data.has_cover;
+  if (data.callZPhotoVersion !== undefined) callZPhotoVersion.value = data.callZPhotoVersion;
   hasSavedTrip.value = Boolean(data.departure_date || data.destination_name);
 }
 
@@ -1187,7 +1267,45 @@ async function publish() {
           </span>
           <ArrowRight class="family-chevron" aria-hidden="true" />
         </button>
+        <button class="family-card" type="button" @click="navigate('profile-photo')">
+          <span class="family-dot content-card-icon"><UserRound aria-hidden="true" /></span>
+          <span class="family-card-info">
+            <strong>Call Z profile photo</strong>
+            <small>Change the picture above Call Z.</small>
+          </span>
+          <ArrowRight class="family-chevron" aria-hidden="true" />
+        </button>
       </div>
+    </template>
+
+    <template v-else-if="view === 'profile-photo'">
+      <button class="admin-back" type="button" @click="navigate('content')"><ArrowLeft /> Back</button>
+      <h1>Call Z profile photo</h1>
+      <p class="admin-subtitle">Shown above Call Z on every family tablet.</p>
+      <section class="call-z-photo-settings">
+        <div class="call-z-mini-preview" aria-label="Call Z dashboard preview">
+          <div class="call-station">
+            <img :src="displayedCallZPhoto" :alt="callZPhotoDraft ? 'Selected Call Z profile photo' : 'Current Call Z profile photo'" />
+            <span class="call-station-preview-button"><Video aria-hidden="true" /> Call Z</span>
+          </div>
+        </div>
+        <div>
+          <AdminMediaPicker accept="image/jpeg,image/png,image/webp" label="Change Call Z profile photo"
+            title="Choose photo" :hint="callZPhotoChecking ? 'Checking…' : 'JPEG, PNG or WebP, up to 12 MB'"
+            :disabled="callZPhotoBusy || callZPhotoChecking" @select="files => files[0] && chooseCallZPhoto(files[0])" />
+        </div>
+      </section>
+      <p v-if="callZPhotoDraft" class="admin-subtle call-z-draft-hint">Your new photo is not saved yet.</p>
+      <div v-if="callZPhotoDraft" class="call-z-photo-actions">
+        <button type="button" class="admin-secondary" :disabled="callZPhotoBusy || callZPhotoChecking" @click="discardCallZPhoto">Cancel</button>
+        <button type="button" class="admin-primary" :disabled="callZPhotoBusy || callZPhotoChecking" @click="updateCallZPhoto(callZPhotoDraft)">
+          {{ callZPhotoBusy ? 'Saving…' : 'Save photo' }}
+        </button>
+      </div>
+      <button v-else-if="callZPhotoVersion" type="button" class="admin-secondary call-z-restore" :disabled="callZPhotoBusy || callZPhotoChecking"
+        @click="updateCallZPhoto(null)">Restore default photo</button>
+      <p v-if="callZPhotoError" class="admin-error" role="alert">{{ callZPhotoError }}</p>
+      <p v-if="callZPhotoStatus" class="admin-status" role="status">{{ callZPhotoStatus }}</p>
     </template>
 
     <!-- Share a memory -->
@@ -1622,3 +1740,5 @@ async function publish() {
     </dialog>
   </main>
 </template>
+
+
