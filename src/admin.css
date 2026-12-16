@@ -609,6 +609,14 @@
 }
 
 /* ---- Family section ---- */
+.call-z-photo-settings { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 16px; }
+.call-z-photo-preview { width: 96px; height: 96px; object-fit: cover; border-radius: 50%; }
+.call-z-photo-settings .admin-secondary { margin-top: 10px; }
+@media (max-width: 380px) {
+  .call-z-photo-settings { grid-template-columns: 1fr; justify-items: center; }
+  .call-z-photo-settings > div { width: 100%; }
+}
+
 .family-cards { display: grid; gap: 10px; margin-bottom: 20px; }
 .family-card {
   display: grid;

@@ -98,7 +98,7 @@ nav a, nav button, .call-station button, .mail {
 nav a, nav button { font-size: .94em; color: inherit; text-align: left; background: transparent; }
 nav [aria-current], nav button:hover { background: var(--selected); }
 .call-station { margin-top: auto; border-top: 1px solid #8290a3; padding-top: calc(1.75 * var(--u)); }
-.call-station img { width: calc(8.6 * var(--u)); height: auto; aspect-ratio: 1; border-radius: 50%; margin: 0 auto calc(1.35 * var(--u)); }
+.call-station img { width: calc(8.6 * var(--u)); height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 50%; margin: 0 auto calc(1.35 * var(--u)); }
 .call-station button { width: 100%; padding: .68em; justify-content: center; background: var(--action); color: white; }
 .call-station button:disabled { opacity: .4; cursor: default; }
 

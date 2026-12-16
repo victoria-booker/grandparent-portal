@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { readObject } from '../read-json.mjs';
 
 export function createSettingsController(settingsRepo, json, { callNumber = '' } = {}) {
@@ -11,6 +12,7 @@ export function createSettingsController(settingsRepo, json, { callNumber = '' }
       return json(res, 200, {
         whatsapp: session.role === 'tablet' ? callNumber : '',
         displayName: bundle.displayName,
+        callZPhotoVersion: bundle.callZPhotoVersion,
         theme: bundle.theme,
         trip: bundle.trip,
       });
@@ -23,7 +25,7 @@ export function createSettingsController(settingsRepo, json, { callNumber = '' }
       const members = settingsRepo.listMembers();
       const themes = settingsRepo.listThemes();
       const cover = settingsRepo.getTripCover();
-      return json(res, 200, { ...family, members, themes, destinationPlace: settingsRepo.getTripDestination(family), has_cover: Boolean(cover?.trip_cover) });
+      return json(res, 200, { ...family, members, themes, destinationPlace: settingsRepo.getTripDestination(family), has_cover: Boolean(cover?.trip_cover), callZPhotoVersion: settingsRepo.getCallZPhotoVersion() });
     }
 
     if (url.pathname === '/api/admin/settings' && req.method === 'POST') {
@@ -66,6 +68,44 @@ export function createSettingsController(settingsRepo, json, { callNumber = '' }
       if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
       const memberId = Number(url.pathname.split('/').pop());
       return settingsRepo.removeMember(memberId) ? json(res, 200, {}) : json(res, 404, { error: 'Member not found.' });
+    }
+
+    if (url.pathname === '/api/settings/profile-photo' && req.method === 'GET') {
+      if (!['admin', 'tablet'].includes(session.role)) return json(res, 403, { error: 'Family access required.' });
+      const bytes = settingsRepo.getCallZPhoto();
+      if (!bytes) return json(res, 404, { error: 'No custom profile photo.' });
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+      res.end(Buffer.from(bytes));
+      return;
+    }
+
+    if (url.pathname === '/api/admin/settings/profile-photo' && ['POST', 'DELETE'].includes(req.method)) {
+      if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+      if (req.headers['x-bookers-upload'] !== '1') return json(res, 400, { error: 'Use the admin settings form.' });
+      if (req.method === 'DELETE') {
+        return json(res, 200, { callZPhotoVersion: settingsRepo.setCallZPhoto(null) });
+      }
+      const mime = (req.headers['content-type'] || '').split(';')[0];
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) return json(res, 400, { error: 'Choose a JPEG, PNG, or WebP image.' });
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        size += chunk.length;
+        if (size <= 12 * 1024 * 1024) chunks.push(chunk);
+        else { req.resume(); return json(res, 413, { error: 'Choose an image up to 12 MB.' }); }
+      }
+      let bytes;
+      try {
+        const image = sharp(Buffer.concat(chunks), { limitInputPixels: 40_000_000 });
+        const metadata = await image.metadata();
+        if (!['jpeg', 'png', 'webp'].includes(metadata.format)) throw new Error('Unsupported image.');
+        // Apply EXIF orientation, crop to match the circular avatar, and strip metadata.
+        bytes = await image.rotate().resize(640, 640, { fit: 'cover', position: 'centre', withoutEnlargement: true })
+          .flatten({ background: '#ffffff' }).jpeg({ quality: 88 }).toBuffer();
+      } catch {
+        return json(res, 400, { error: 'This image could not be opened. Choose a valid JPEG, PNG, or WebP.' });
+      }
+      return json(res, 200, { callZPhotoVersion: settingsRepo.setCallZPhoto(bytes) });
     }
 
     if (url.pathname === '/api/settings/trip-cover' && req.method === 'GET') {

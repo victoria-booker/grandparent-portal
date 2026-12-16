@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import sharp from 'sharp';
+import { chromePath, launchBrowser, viewports, waitFor } from '../helpers/browser.mjs';
+import { pairTablet, signInAdmin, startApp } from '../helpers/server.mjs';
+
+describe('configuring the Call Z portrait', { skip: !chromePath && 'Chrome not found' }, () => {
+  let app, browser, admin, tablet, file;
+  before(async () => {
+    app = await startApp();
+    const cookie = await signInAdmin(app);
+    const tabletCookie = await pairTablet(app, cookie, 1);
+    file = join(app.dir, 'portrait.png');
+    await sharp({ create: { width: 800, height: 600, channels: 3, background: '#3269a8' } }).png().toFile(file);
+    browser = await launchBrowser();
+    admin = await browser.newPage({ viewport: viewports.phone, cookie });
+    tablet = await browser.newPage({ viewport: viewports.tablet, cookie: tabletCookie });
+    await admin.goto(app.url + '/admin/family', 'Call Z profile photo');
+    await tablet.goto(app.url + '/', 'Call Z');
+  });
+  after(async () => { await browser?.close(); await app?.stop(); });
+
+  const source = () => tablet.ev("document.querySelector('.call-station img')?.getAttribute('src')");
+  const loaded = () => tablet.ev("document.querySelector('.call-station img')?.naturalWidth > 0");
+
+  it('lets an admin upload a picture and resets the tablet without changing the Call Z action', async () => {
+    assert.match(await source(), /photos\/z\.jpg$/);
+    await admin.chooseFile(file);
+    await admin.waitForText('Profile photo updated.');
+    await waitFor(async () => /api\/settings\/profile-photo\?v=/.test(await source()) && await loaded(),
+      { timeout: 45000, message: 'new portrait on the paired tablet' });
+    assert.ok((await tablet.text()).includes('Call Z'));
+    await admin.click('Restore default photo');
+    await admin.waitForText('Default photo restored.');
+    await waitFor(async () => /photos\/z\.jpg$/.test(await source()) && await loaded(),
+      { timeout: 45000, message: 'default portrait restored on paired tablet' });
+  });
+});

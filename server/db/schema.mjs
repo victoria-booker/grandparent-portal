@@ -337,6 +337,13 @@ const migrations = [
       db.exec('ALTER TABLE family_settings ADD COLUMN destination_place_id TEXT REFERENCES travel_places(id) ON DELETE SET NULL');
     },
   },
+  {
+    name: 'family_settings_add_call_z_photo',
+    run(db) {
+      db.exec('ALTER TABLE family_settings ADD COLUMN call_z_photo BLOB');
+      db.exec('ALTER TABLE family_settings ADD COLUMN call_z_photo_version TEXT');
+    },
+  },
 ];
 
 function runMigrations(db) {

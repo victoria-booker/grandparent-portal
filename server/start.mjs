@@ -133,7 +133,7 @@ async function handleApi(req, res) {
       await mailboxCtrl(req, res, url, session, join(mediaDir, 'mailbox'));
       return true;
     }
-    if (url.pathname === '/api/settings' || url.pathname === '/api/settings/trip-cover' ||
+    if (url.pathname === '/api/settings' || url.pathname === '/api/settings/trip-cover' || url.pathname === '/api/settings/profile-photo' ||
         url.pathname.startsWith('/api/admin/settings') || url.pathname.startsWith('/api/admin/trip-cover') ||
         url.pathname.startsWith('/api/admin/members')) {
       await settingsCtrl(req, res, url, session);

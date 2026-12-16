@@ -11,7 +11,7 @@ import PlacePicker from './PlacePicker.vue';
 import RecipientDropdown from './RecipientDropdown.vue';
 import type { SavedPlace, TravelSettings } from './travels';
 import { currentTravelPlace, shortPlaceLabel } from './travels';
-import { texas } from './demo';
+import { photo, texas } from './demo';
 import { travelRequest } from './travelApi';
 import { drawThumb, videoPoster } from './videoPoster';
 import { useAdminSuccess } from './useAdminSuccess';
@@ -625,7 +625,41 @@ async function renameDevice(device: PairedDevice, newLabel: string) {
   renamingDevice.value = '';
 }
 
-interface FamilyResponse { members: Member[]; themes?: Theme[]; timezone?: string; departure_date?: string; destination_name?: string; destination_timezone?: string; destinationPlace?: SavedPlace | null; has_cover?: boolean }
+interface FamilyResponse { members: Member[]; themes?: Theme[]; timezone?: string; departure_date?: string; destination_name?: string; destination_timezone?: string; destinationPlace?: SavedPlace | null; has_cover?: boolean; callZPhotoVersion?: string | null }
+
+const callZPhotoVersion = ref<string | null>(null);
+const callZPhotoBusy = ref(false);
+const callZPhotoError = ref('');
+const { message: callZPhotoStatus, show: showCallZPhotoStatus, clear: clearCallZPhotoStatus } = useAdminSuccess();
+const callZPhotoUrl = computed(() => callZPhotoVersion.value
+  ? sitePath(`/api/settings/profile-photo?v=${encodeURIComponent(callZPhotoVersion.value)}`)
+  : photo('z'));
+
+async function updateCallZPhoto(file: File | null) {
+  if (callZPhotoBusy.value) return;
+  callZPhotoError.value = '';
+  clearCallZPhotoStatus();
+  if (file && (!photoTypes.includes(file.type) || file.size > maxPhotoMb * 1024 * 1024)) {
+    callZPhotoError.value = 'Choose a JPEG, PNG, or WebP image up to 12 MB.';
+    return;
+  }
+  callZPhotoBusy.value = true;
+  try {
+    const response = await fetch(sitePath('/api/admin/settings/profile-photo'), {
+      method: file ? 'POST' : 'DELETE',
+      headers: { 'X-Bookers-Upload': '1', ...(file ? { 'Content-Type': file.type } : {}) },
+      body: file ?? undefined,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Could not save the profile photo.');
+    callZPhotoVersion.value = data.callZPhotoVersion ?? null;
+    showCallZPhotoStatus(file ? 'Profile photo updated.' : 'Default photo restored.');
+  } catch (err) {
+    callZPhotoError.value = err instanceof Error ? err.message : 'Could not save the profile photo.';
+  } finally {
+    callZPhotoBusy.value = false;
+  }
+}
 
 const tripDepartureDate = ref('');
 const tripDestinationName = ref('');
@@ -693,6 +727,7 @@ function applyFamily(data: FamilyResponse) {
   if (data.destinationPlace !== undefined) tripDestPlace.value = data.destinationPlace;
   if (data.destination_timezone !== undefined) tripDestinationTimezone.value = data.destination_timezone;
   if (data.has_cover !== undefined) tripHasCover.value = data.has_cover;
+  if (data.callZPhotoVersion !== undefined) callZPhotoVersion.value = data.callZPhotoVersion;
   hasSavedTrip.value = Boolean(data.departure_date || data.destination_name);
 }
 
@@ -1380,6 +1415,21 @@ async function publish() {
           </button>
         </div>
         <button class="admin-primary family-add-btn" type="button" @click="showAddMember">New Member</button>
+        <hr class="admin-divider" />
+        <h2>Call Z profile photo</h2>
+        <p class="admin-subtitle">Shown above Call Z on every family tablet.</p>
+        <section class="call-z-photo-settings">
+          <img :src="callZPhotoUrl" alt="Current Call Z profile photo" class="call-z-photo-preview" />
+          <div>
+            <AdminMediaPicker accept="image/jpeg,image/png,image/webp" label="Change Call Z profile photo"
+              title="Change photo" :hint="callZPhotoBusy ? 'Saving…' : 'JPEG, PNG or WebP, up to 12 MB'"
+              :disabled="callZPhotoBusy" @select="files => files[0] && updateCallZPhoto(files[0])" />
+            <button v-if="callZPhotoVersion" type="button" class="admin-secondary" :disabled="callZPhotoBusy"
+              @click="updateCallZPhoto(null)">Restore default photo</button>
+          </div>
+        </section>
+        <p v-if="callZPhotoError" class="admin-error" role="alert">{{ callZPhotoError }}</p>
+        <p v-if="callZPhotoStatus" class="admin-status" role="status">{{ callZPhotoStatus }}</p>
       </template>
 
       <template v-else-if="activeMember">
