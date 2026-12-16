@@ -129,7 +129,7 @@ async function handleApi(req, res) {
       await mailboxPushCtrl(req, res, session);
       return true;
     }
-    if (url.pathname === '/api/mailbox' || url.pathname.startsWith('/api/mailbox/') || url.pathname === '/api/admin/mailbox') {
+    if (url.pathname === '/api/mailbox' || url.pathname.startsWith('/api/mailbox/') || (url.pathname === '/api/admin/mailbox' || url.pathname.startsWith('/api/admin/mailbox/uploads'))) {
       await mailboxCtrl(req, res, url, session, join(mediaDir, 'mailbox'));
       return true;
     }

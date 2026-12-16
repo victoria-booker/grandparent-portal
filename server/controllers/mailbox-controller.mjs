@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import Busboy from 'busboy';
 import { readObject } from '../read-json.mjs';
 import { photoMime, videoMime } from '../media-types.mjs';
+import { createMailboxUploads } from '../services/mailbox-upload.mjs';
 
 const maxPhoto = 12 * 1024 * 1024;
 const maxVideo = 150 * 1024 * 1024;
@@ -78,7 +79,9 @@ async function receiveAttachments(req, directory) {
 }
 
 export function createMailboxController(mailboxRepo, json, notify = async () => {}) {
+  const uploads = createMailboxUploads(json);
   return async (req, res, url, session, mediaFolder) => {
+    if (url.pathname.startsWith('/api/admin/mailbox/uploads')) return uploads.handle(req, res, url, session, mediaFolder);
     const memberId = session.role === 'tablet' ? Number(session.subject) : null;
     const attachment = /^\/api\/mailbox\/attachments\/(\d+)$/.exec(url.pathname);
 
@@ -170,7 +173,13 @@ export function createMailboxController(mailboxRepo, json, notify = async () => 
         }
         const message = typeof input?.message === 'string' ? input.message.trim() : '';
         const audience = input?.audience;
-        const files = multipart ? input.files : [];
+        let files = multipart ? input.files : [];
+        if (!multipart && typeof input?.uploadId === 'string') {
+          const staged = await uploads.claim(input.uploadId, session.subject, mediaFolder);
+          if (!staged) return json(res, 400, { error: 'Upload not ready or expired. Please try again.' });
+          directory = staged.directory;
+          files = staged.files;
+        }
         const members = mailboxRepo.listMembers();
         let recipientIds;
         if (audience === 'all' || audience === 'both') {
