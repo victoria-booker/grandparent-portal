@@ -76,7 +76,7 @@ export function photoApi(path, { https = false, cookiePath = '/', whatsapp, ...m
       if (url.pathname === '/api/mailbox/push') {
         return await mailboxPushCtrl(req, res, session);
       }
-      if (url.pathname === '/api/mailbox' || url.pathname.startsWith('/api/mailbox/') || url.pathname === '/api/admin/mailbox') {
+      if (url.pathname === '/api/mailbox' || url.pathname.startsWith('/api/mailbox/') || (url.pathname === '/api/admin/mailbox' || url.pathname.startsWith('/api/admin/mailbox/uploads'))) {
         return await mailboxCtrl(req, res, url, session, join(mediaDir, 'mailbox'));
       }
       if (url.pathname === '/api/settings' || url.pathname === '/api/settings/profile-photo' || url.pathname.startsWith('/api/admin/settings') ||

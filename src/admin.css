@@ -1125,3 +1125,12 @@
 .admin-danger-sm svg { width: 14px; height: 14px; }
 
 
+
+.note-attachment-list { list-style: none; padding: 0; display: grid; gap: 4px; }
+.note-attachment-list li, .note-upload-summary { display: flex; justify-content: space-between; gap: 16px; align-items: baseline; }
+.note-attachment-list li span:first-child { overflow-wrap: anywhere; min-width: 0; }
+.note-attachment-list li span:last-child { white-space: nowrap; }
+.note-upload-summary { font-size: .9rem; }
+.note-compression-hint { color: var(--muted); font-size: .875rem; margin: 0; }
+.note-upload-progress { display: grid; gap: 10px; }
+.note-upload-progress progress { width: 100%; height: 12px; accent-color: var(--accent); }
