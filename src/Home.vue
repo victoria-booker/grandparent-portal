@@ -232,7 +232,7 @@ const defaultCurrent = computed(() => travelDemo
 const tripMapPlace = computed(() => {
   const place = tripDestinationPlace.value;
   return showTripCountdown.value && place
-    ? { key: place.id, title: place.name, label: place.label, point: place, cover: tripCoverUrl.value, memories: [] }
+    ? { key: place.id, title: place.name, label: place.label, point: place, cover: tripHasCover.value ? '/api/settings/trip-cover' : undefined, memories: [] }
     : null;
 });
 const mapFocusKey = ref('');
@@ -766,7 +766,7 @@ onUnmounted(() => {
               </div>
               <span class="muted">{{ weekday }} {{ dayPart }}</span>
               <strong>{{ currentLocationLabel }}</strong>
-              <a href="#travels" @click.prevent="openTravelMap(Boolean(familyDestination.point))"><MapPin /> {{ familyDestination.point ? 'Find us on the map' : 'View on map' }}</a>
+              <a href="#travels" @click.prevent="openTravelMap(Boolean(familyDestination.point))"><MapPin /> Current Location</a>
             </template>
           </div>
         </section>

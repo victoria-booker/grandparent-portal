@@ -4,7 +4,8 @@ import { MapPin, Play } from 'lucide-vue-next';
 import { divIcon, layerGroup, map as leafletMap, marker, tileLayer } from 'leaflet';
 import type { LayerGroup, Map as LeafletMap, TileLayer } from 'leaflet';
 import { photo, still } from './demo';
-import type { TravelPlace, TravelSettings } from './travels';
+import { shortPlaceLabel } from './travels';
+import type { SavedPlace, TravelPlace, TravelSettings } from './travels';
 import 'leaflet/dist/leaflet.css';
 import './travel.css';
 
@@ -26,6 +27,10 @@ const mapElement = ref<HTMLDivElement>();
 const unavailable = ref(false);
 const pins = computed(() => props.places.filter(place => place.point));
 const cover = computed(() => props.selected?.cover || props.selected?.memories.map(still).find(Boolean));
+function placeDisplayName(place: TravelPlace) {
+  const saved = place.point as SavedPlace | undefined;
+  return saved?.name && saved?.label ? shortPlaceLabel(saved) : place.title;
+}
 const pinState = computed(() => JSON.stringify(pins.value.map(place =>
   [place.key, place.title, place.point])));
 let map: LeafletMap | undefined;
@@ -143,7 +148,7 @@ onUnmounted(() => { resizeObserver?.disconnect(); map?.remove(); });
     <section class="travel-map" aria-label="World travel map">
       <div ref="mapElement" class="world-map-canvas" />
       <p v-if="unavailable" class="world-map-status" role="status">
-        The map background couldn’t load. You can still browse the location list.
+        The map background couldn't load. You can still browse the location list.
       </p>
       <button v-if="current.point" type="button" class="travel-find" @click="findFamily"><MapPin /> Find us now</button>
     </section>
@@ -153,16 +158,16 @@ onUnmounted(() => { resizeObserver?.disconnect(); map?.remove(); });
         <label for="travel-place-picker">Location</label>
         <select id="travel-place-picker" :value="places.some(place => place.key === selected?.key) ? selected?.key : ''" @change="chooseLocationFromDropdown(($event.target as HTMLSelectElement).value)">
           <option v-if="selected && !places.some(place => place.key === selected?.key)" value="" disabled>Choose a location</option>
-          <option v-for="place in places" :key="place.key" :value="place.key">{{ place.label ?? place.title }}</option>
+          <option v-for="place in places" :key="place.key" :value="place.key">{{ placeDisplayName(place) }}</option>
         </select>
       </div>
       <img v-if="cover" class="travel-cover" :src="photo(cover)" alt="" />
       <div class="travel-place-heading">
-        <h2 id="travel-place-title">{{ selected?.title ?? 'Places we’ve been' }}</h2>
+        <h2 id="travel-place-title">{{ selected ? placeDisplayName(selected) : "Places we've been" }}</h2>
         <template v-if="selected">
-          <p v-if="selected.label && selected.label !== selected.title">{{ selected.label }}</p>
+          <p v-if="selected.label && selected.label !== placeDisplayName(selected)">{{ selected.label }}</p>
           <p v-if="selected.key === current.key">Where we are now</p>
-          <p v-if="!selected.point">This location label hasn’t been confirmed for the map.</p>
+          <p v-if="!selected.point">This location label hasn't been confirmed for the map.</p>
           <p>{{ selected.memories.length }} {{ selected.memories.length === 1 ? 'memory' : 'memories' }}</p>
         </template>
         <p v-else>Places appear here when a photo or video with a location is shared with you.</p>

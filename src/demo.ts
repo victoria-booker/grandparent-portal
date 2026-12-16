@@ -2,7 +2,7 @@ import { sitePath } from './paths';
 import type { SavedPlace } from './travels';
 
 export const photo = (name: string) => sitePath(
-  name.startsWith('/api/photos/') || name.startsWith('/api/mailbox/attachments/') ? name : `/photos/${name}.jpg`,
+  name.startsWith('/api/') ? name : `/photos/${name}.jpg`,
 );
 export const departure = Date.parse('2027-02-28T00:00:00-06:00');
 export const texas = 'America/Chicago';
