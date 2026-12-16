@@ -990,7 +990,7 @@ onUnmounted(() => {
           </section>
         </div>
         <footer class="mailbox-footer">
-          <button class="mailbox-more" type="button" @click="showMoreMemories">View More Memories <ArrowRight /></button>
+          <button class="mailbox-more" type="button" @click="showMoreMemories">View All Memories <ArrowRight /></button>
           <form method="dialog"><button autofocus>Close</button></form>
         </footer>
       </template>

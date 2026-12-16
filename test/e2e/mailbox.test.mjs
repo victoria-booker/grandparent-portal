@@ -70,6 +70,8 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
   assert.equal((await v.text()).includes('This one is for Granny V.'), false);
   assert(await v.hasButton('Mailbox (2)'));
   await v.click('Open Saturday photos from Z');
+  assert(await v.ev("Boolean(document.querySelector('.mail-letter-animation .mail-envelope-seal'))"));
+  assert(await v.ev("document.querySelectorAll('.mail-letter-particle').length === 5"));
   await v.waitForText('This one is for Granny V.');
   await waitFor(() => v.hasButton('Mailbox (1)'), { message: 'only the opened message to clear' });
   await waitFor(() => v.ev("document.querySelector('.mail-letter-attachments img')?.naturalWidth > 0"),
@@ -155,7 +157,7 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
   assert.equal(await v.ev("document.querySelectorAll('.mailbox-history-row').length"), 1);
   assert.equal(await v.hasButton('Open Saturday photos from Z'), false);
   assert.equal(await v.hasButton('Older messages'), false);
-  await v.click('View More Memories');
+  await v.click('View All Memories');
   await v.waitForText('Special Memories');
   await v.click('Open photo: Saturday photos');
   assert(await v.ev("Boolean(document.querySelector('.viewer img[src*=mailbox]'))"));

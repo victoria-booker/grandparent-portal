@@ -579,24 +579,63 @@ dialog .mailbox-more {
   line-height: 20px;
   text-align: center;
 }
-.mail-letter-animation { display: grid; position: relative; place-items: center; height: 88px; }
-.mail-letter-open .mail-envelope-flap { animation: mail-flap .46s ease forwards; }
-.mail-letter-open .mail-envelope-paper { animation: mail-paper .48s .32s ease both; }
-.mail-letter-sparkles {
-  position: absolute;
-  left: calc(50% + 31px);
-  top: 8px;
-  width: 38px;
-  height: 38px;
-  color: var(--link);
-  animation: mail-sparkles .66s .24s ease both;
+.mail-letter-animation {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 168px;
+  overflow: hidden;
+  pointer-events: none;
+  animation: mail-stage 1.65s ease-in-out both;
 }
+.mail-letter-animation .mail-envelope {
+  width: 112px;
+  height: 76px;
+  margin-top: 24px;
+  border-radius: 7px;
+  perspective: 320px;
+  box-shadow: 0 7px 15px #0002;
+  animation: mail-arrive .38s cubic-bezier(.2,.8,.3,1.3) both;
+}
+.mail-letter-animation .mail-envelope-seal {
+  width: 32px;
+  line-height: 32px;
+  font-size: 19px;
+  box-shadow: 0 2px 3px #70334c35;
+  animation: mail-unseal .3s .3s ease-in both;
+}
+.mail-letter-animation .mail-envelope-paper {
+  display: grid;
+  place-items: start center;
+  padding-top: 8px;
+  color: #a63d61;
+  box-shadow: 0 1px 5px #805f3e30;
+}
+.mail-letter-animation .mail-envelope-paper svg { width: 22px; height: 22px; fill: #e8a7b8; }
+.mail-letter-open .mail-envelope-flap { animation: mail-flap .4s .38s ease forwards; }
+.mail-letter-open .mail-envelope-paper { animation: mail-paper .52s .7s cubic-bezier(.2,.8,.25,1.1) both; }
+.mail-letter-particle {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  color: #e8a7b8;
+  left: calc(50% - 12px);
+  top: 66px;
+  opacity: 0;
+  animation: mail-celebrate .82s var(--delay, .72s) ease-out both;
+}
+.mail-letter-particle[class*="mail-heart"] { fill: currentColor; stroke-width: 1.2; }
+.mail-heart-left { --dx: -92px; --dy: -39px; --turn: -22deg; --delay: .72s; }
+.mail-heart-right { --dx: 93px; --dy: -35px; --turn: 23deg; --delay: .78s; }
+.mail-heart-top { --dx: 32px; --dy: -55px; --turn: 12deg; --delay: .83s; width: 18px; height: 18px; }
+.mail-sparkle-left { --dx: -55px; --dy: -58px; --turn: -15deg; --delay: .77s; color: #efbe71; }
+.mail-sparkle-right { --dx: 118px; --dy: -10px; --turn: 18deg; --delay: .85s; color: #efbe71; width: 19px; height: 19px; }
 .mail-letter-content {
   padding: .9rem;
   border-radius: .65rem;
   background: var(--panel);
 }
-.mail-letter-open .mail-letter-content { animation: mail-reveal .32s .45s ease both; }
+.mail-letter-open .mail-letter-content { animation: mail-reveal .36s 1.12s ease-out both; }
 .mail-letter-content .mail-letter-subject { display: block; font-size: 1.35em; line-height: 1.2; }
 .mail-letter-content time { display: block; color: var(--muted); font-size: .85em; margin-top: .5rem; }
 .mail-letter-content p { margin: 1rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
@@ -610,18 +649,37 @@ dialog .mailbox-more {
   border-radius: .4rem;
   object-fit: contain;
 }
-@keyframes mail-flap { to { transform: rotateX(178deg); z-index: 0; } }
-@keyframes mail-paper { to { transform: translateY(-20px); } }
-@keyframes mail-sparkles {
-  from { opacity: 0; transform: translate(-8px, 10px) scale(.4); }
-  50% { opacity: 1; }
-  to { opacity: 1; transform: translate(0, -3px) scale(1); }
+@keyframes mail-arrive {
+  from { opacity: 0; transform: translateY(10px) scale(.82) rotate(-5deg); }
+  70% { opacity: 1; transform: translateY(-3px) scale(1.02) rotate(2deg); }
+  to { opacity: 1; transform: translateY(0) scale(1) rotate(0); }
 }
-@keyframes mail-reveal { from { opacity: 0; transform: translateY(12px); } }
+@keyframes mail-unseal {
+  0% { opacity: 1; transform: translateX(-50%) scale(1); }
+  55% { opacity: 1; transform: translate(-50%, -6px) rotate(-12deg) scale(1.15); }
+  100% { opacity: 0; transform: translate(-50%, -26px) rotate(-20deg) scale(.6); }
+}
+@keyframes mail-flap {
+  0% { transform: rotateX(0deg); z-index: 3; }
+  49% { z-index: 3; }
+  50% { z-index: 0; }
+  100% { transform: rotateX(178deg); z-index: 0; }
+}
+@keyframes mail-paper { from { transform: translateY(0); } to { transform: translateY(-37px); } }
+@keyframes mail-celebrate {
+  0% { opacity: 0; transform: scale(.3); }
+  25% { opacity: 1; }
+  68% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(var(--turn)) scale(1); }
+}
+@keyframes mail-stage {
+  0%, 73% { height: 168px; opacity: 1; }
+  100% { height: 0; opacity: 0; }
+}
+@keyframes mail-reveal { from { opacity: 0; transform: translateY(10px); } }
 @media (prefers-reduced-motion: reduce) {
-  .mail-letter-open .mail-envelope-flap { animation: none; transform: rotateX(178deg); z-index: 0; }
-  .mail-letter-open .mail-envelope-paper { animation: none; transform: translateY(-20px); }
-  .mail-letter-sparkles, .mail-letter-open .mail-letter-content { animation: none; }
+  .mail-letter-animation { display: none; animation: none; }
+  .mail-letter-animation *, .mail-letter-open .mail-letter-content { animation: none; }
 }
 
 .album-toolbar, .album-download-actions {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Download, Sparkles } from 'lucide-vue-next';
+import { Download, Heart, Sparkles } from 'lucide-vue-next';
 import { computed } from 'vue';
 import SavePhotoButton from './SavePhotoButton.vue';
 import SendToPhoneButton from './SendToPhoneButton.vue';
@@ -19,11 +19,16 @@ const attachmentUrl = (id: number) => sitePath(mailboxAttachmentPath(id, props.m
     <div class="mail-letter-reveal">
       <div v-if="animate" class="mail-letter-animation" aria-hidden="true">
         <span class="mail-envelope">
-          <span class="mail-envelope-paper"></span>
+          <span class="mail-envelope-paper"><Heart /></span>
           <span class="mail-envelope-front"></span>
           <span class="mail-envelope-flap"></span>
+          <span class="mail-envelope-seal">♥</span>
         </span>
-        <Sparkles class="mail-letter-sparkles" />
+        <Heart class="mail-letter-particle mail-heart-left" />
+        <Heart class="mail-letter-particle mail-heart-right" />
+        <Heart class="mail-letter-particle mail-heart-top" />
+        <Sparkles class="mail-letter-particle mail-sparkle-left" />
+        <Sparkles class="mail-letter-particle mail-sparkle-right" />
       </div>
       <div class="mail-letter-content" tabindex="-1" v-focus-letter>
         <strong class="mail-letter-subject">{{ subject }}</strong>
