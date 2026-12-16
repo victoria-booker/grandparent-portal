@@ -344,6 +344,14 @@ const migrations = [
       db.exec('ALTER TABLE family_settings ADD COLUMN call_z_photo_version TEXT');
     },
   },
+  {
+    name: 'family_settings_add_call_z_photo_crop',
+    run(db) {
+      db.exec('ALTER TABLE family_settings ADD COLUMN call_z_photo_source BLOB');
+      db.exec('ALTER TABLE family_settings ADD COLUMN call_z_photo_x INTEGER NOT NULL DEFAULT 50 CHECK(call_z_photo_x BETWEEN 0 AND 100)');
+      db.exec('ALTER TABLE family_settings ADD COLUMN call_z_photo_y INTEGER NOT NULL DEFAULT 50 CHECK(call_z_photo_y BETWEEN 0 AND 100)');
+    },
+  },
 ];
 
 function runMigrations(db) {

@@ -1,6 +1,20 @@
 import sharp from 'sharp';
 import { readObject } from '../read-json.mjs';
 
+function cropPosition(params) {
+  const x = Number(params.get('x') ?? 50), y = Number(params.get('y') ?? 50);
+  return [x, y].every(value => Number.isInteger(value) && value >= 0 && value <= 100) ? { x, y } : null;
+}
+
+async function cropPortrait(source, { x, y }) {
+  const image = sharp(source);
+  const { width, height } = await image.metadata();
+  const side = Math.min(width, height);
+  return image.extract({ left: Math.round((width - side) * x / 100), top: Math.round((height - side) * y / 100), width: side, height: side })
+    .resize(640, 640, { withoutEnlargement: true }).jpeg({ quality: 88 }).toBuffer();
+}
+
+
 export function createSettingsController(settingsRepo, json, { callNumber = '' } = {}) {
   return async (req, res, url, session) => {
     if (url.pathname === '/api/settings' && req.method === 'GET') {
@@ -25,7 +39,7 @@ export function createSettingsController(settingsRepo, json, { callNumber = '' }
       const members = settingsRepo.listMembers();
       const themes = settingsRepo.listThemes();
       const cover = settingsRepo.getTripCover();
-      return json(res, 200, { ...family, members, themes, destinationPlace: settingsRepo.getTripDestination(family), has_cover: Boolean(cover?.trip_cover), callZPhotoVersion: settingsRepo.getCallZPhotoVersion() });
+      return json(res, 200, { ...family, members, themes, destinationPlace: settingsRepo.getTripDestination(family), has_cover: Boolean(cover?.trip_cover), callZPhotoVersion: settingsRepo.getCallZPhotoVersion(), callZPhotoCrop: settingsRepo.getCallZPhotoCrop() });
     }
 
     if (url.pathname === '/api/admin/settings' && req.method === 'POST') {
@@ -79,11 +93,30 @@ export function createSettingsController(settingsRepo, json, { callNumber = '' }
       return;
     }
 
-    if (url.pathname === '/api/admin/settings/profile-photo' && ['POST', 'DELETE'].includes(req.method)) {
+    if (url.pathname === '/api/admin/settings/profile-photo/source' && req.method === 'GET') {
+      if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+      const source = settingsRepo.getCallZPhotoSource();
+      if (!source) return json(res, 404, { error: 'Select the original photo again to adjust it.' });
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+      return res.end(Buffer.from(source));
+    }
+
+    if (url.pathname === '/api/admin/settings/profile-photo' && ['POST', 'PATCH', 'DELETE'].includes(req.method)) {
       if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
       if (req.headers['x-bookers-upload'] !== '1') return json(res, 400, { error: 'Use the admin settings form.' });
       if (req.method === 'DELETE') {
-        return json(res, 200, { callZPhotoVersion: settingsRepo.setCallZPhoto(null) });
+        return json(res, 200, { callZPhotoVersion: settingsRepo.setCallZPhoto(null), callZPhotoCrop: settingsRepo.getCallZPhotoCrop() });
+      }
+      const position = cropPosition(url.searchParams);
+      if (!position) return json(res, 400, { error: 'Choose a valid photo position.' });
+      const { x, y } = position;
+      if (req.method === 'PATCH') {
+        const source = settingsRepo.getCallZPhotoSource();
+        if (!source) return json(res, 400, { error: 'Select the original photo again to adjust it.' });
+        if (url.searchParams.get('version') !== settingsRepo.getCallZPhotoVersion()) return json(res, 409, { error: 'The photo changed. Reload and try again.' });
+        const bytes = await cropPortrait(source, position);
+        if (url.searchParams.get('version') !== settingsRepo.getCallZPhotoVersion()) return json(res, 409, { error: 'The photo changed. Reload and try again.' });
+        return json(res, 200, { callZPhotoVersion: settingsRepo.setCallZPhoto(bytes, source, x, y), callZPhotoCrop: settingsRepo.getCallZPhotoCrop() });
       }
       const mime = (req.headers['content-type'] || '').split(';')[0];
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) return json(res, 400, { error: 'Choose a JPEG, PNG, or WebP image.' });
@@ -94,18 +127,19 @@ export function createSettingsController(settingsRepo, json, { callNumber = '' }
         if (size <= 12 * 1024 * 1024) chunks.push(chunk);
         else { req.resume(); return json(res, 413, { error: 'Choose an image up to 12 MB.' }); }
       }
-      let bytes;
+      let bytes, source;
       try {
         const image = sharp(Buffer.concat(chunks), { limitInputPixels: 40_000_000 });
         const metadata = await image.metadata();
         if (!['jpeg', 'png', 'webp'].includes(metadata.format)) throw new Error('Unsupported image.');
-        // Apply EXIF orientation, crop to match the circular avatar, and strip metadata.
-        bytes = await image.rotate().resize(640, 640, { fit: 'cover', position: 'centre', withoutEnlargement: true })
-          .flatten({ background: '#ffffff' }).jpeg({ quality: 88 }).toBuffer();
+        // Normalize orientation and preserve the full composition for future admin adjustments.
+        source = await image.rotate().resize(1600, 1600, { fit: 'inside', withoutEnlargement: true })
+          .flatten({ background: '#ffffff' }).jpeg({ quality: 92 }).toBuffer();
+        bytes = await cropPortrait(source, position);
       } catch {
         return json(res, 400, { error: 'This image could not be opened. Choose a valid JPEG, PNG, or WebP.' });
       }
-      return json(res, 200, { callZPhotoVersion: settingsRepo.setCallZPhoto(bytes) });
+      return json(res, 200, { callZPhotoVersion: settingsRepo.setCallZPhoto(bytes, source, x, y), callZPhotoCrop: settingsRepo.getCallZPhotoCrop() });
     }
 
     if (url.pathname === '/api/settings/trip-cover' && req.method === 'GET') {

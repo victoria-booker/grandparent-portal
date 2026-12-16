@@ -611,21 +611,21 @@
 /* ---- Family section ---- */
 .call-z-photo-settings {
   display: grid;
-  grid-template-columns: 168px minmax(0, 1fr);
-  align-items: end;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  align-items: start;
   gap: 16px;
 }
 .call-z-preview-wrap { display: grid; gap: 8px; }
 .call-z-preview-label { color: var(--muted); font-size: .82rem; font-weight: 650; }
 .call-z-mini-preview {
-  --u: 10px;
+  --u: 15px;
   --action: #3569ad;
-  font-size: 16px;
+  font-size: 20px;
   width: 100%;
   background: #15283e;
   color: #f7f9fd;
-  padding: 16px 14px 14px;
-  border-radius: 18px;
+  padding: 20px 15px 16px;
+  border-radius: 20px;
   border: 1px solid #ffffff10;
   box-shadow: 0 3px 10px #15283e18;
 }
@@ -634,9 +634,16 @@
   padding: 0;
   border: 0;
 }
-.call-z-mini-preview .call-station img { background: #fff; }
+.call-z-mini-preview .call-station img { background: #fff; width: 72%; max-width: 200px; }
+.call-z-mini-preview img.adjustable-portrait { cursor: grab; touch-action: none; user-select: none; }
+.call-z-mini-preview img.dragging { cursor: grabbing; }
+.call-z-mini-preview img:focus-visible { outline: 3px solid #efbb69; outline-offset: 3px; }
+.call-z-picker { display: grid; gap: 10px; margin-top: 26px; }
+.call-z-crop-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; color: var(--muted); }
+.call-z-crop-tools .text-button { min-height: 44px; flex-shrink: 0; }
+.call-z-crop-tools .text-button:disabled { opacity: .5; cursor: default; }
 .call-z-picker .upload-field {
-  min-height: 172px;
+  min-height: 214px;
   align-content: center;
 }
 .call-z-picker .upload-field:hover { border-color: var(--accent); background: var(--soft-surface); }
@@ -645,8 +652,8 @@
 .call-z-restore { margin-top: 20px; width: 100%; }
 @media (max-width: 460px) {
   .call-z-photo-settings { grid-template-columns: 1fr; justify-items: center; }
-  .call-z-preview-wrap { width: 168px; }
-  .call-z-picker { width: 100%; }
+  .call-z-preview-wrap { width: min(100%, 340px); }
+  .call-z-picker { width: 100%; margin-top: 0; }
   .call-z-picker .upload-field { min-height: 120px; }
 }
 

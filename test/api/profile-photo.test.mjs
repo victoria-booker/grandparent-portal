@@ -9,8 +9,8 @@ describe('Call Z profile photo', () => {
   let app, admin, tablet1, tablet2;
   const endpoint = '/api/admin/settings/profile-photo';
   const imagePath = '/api/settings/profile-photo';
-  const upload = (cookie, body, mime = 'image/png', action = true) =>
-    fetch(app.url + endpoint, { method: 'POST', headers: {
+  const upload = (cookie, body, mime = 'image/png', action = true, query = '') =>
+    fetch(app.url + endpoint + query, { method: 'POST', headers: {
       ...(cookie ? { cookie } : {}), 'Content-Type': mime, ...(action ? { 'X-Bookers-Upload': '1' } : {}),
     }, body });
   const get = (path, cookie) => fetch(app.url + path, { headers: cookie ? { cookie } : {} });
@@ -53,6 +53,43 @@ describe('Call Z profile photo', () => {
     assert.equal((await get(imagePath)).status, 401);
   });
 
+  it('saves the selected crop, allows subsequent repositioning, and protects the uncropped source', async () => {
+    const sourcePath = endpoint + '/source';
+    const source = await sharp({ create: { width: 800, height: 1600, channels: 3, background: '#ff0000' } })
+      .composite([{ input: { create: { width: 800, height: 800, channels: 3, background: '#0000ff' } }, top: 800, left: 0 }])
+      .png().toBuffer();
+    const uploaded = await upload(admin, source, 'image/png', true, '?x=50&y=0');
+    assert.equal(uploaded.status, 200);
+    const first = await uploaded.json();
+    assert.deepEqual(first.callZPhotoCrop, { adjustable: true, x: 50, y: 0 });
+    const readPixel = async () => {
+      const image = await get(imagePath, tablet1);
+      return sharp(Buffer.from(await image.arrayBuffer())).extract({ left: 320, top: 320, width: 1, height: 1 }).raw().toBuffer();
+    };
+    let pixel = await readPixel();
+    assert(pixel[0] > 240 && pixel[2] < 20, 'top crop contains the red portion');
+    const original = await get(sourcePath, admin);
+    assert.equal(original.status, 200);
+    const meta = await sharp(Buffer.from(await original.arrayBuffer())).metadata();
+    assert.equal(meta.width, 800);
+    assert.equal(meta.height, 1600);
+    assert.equal((await get(sourcePath, tablet1)).status, 403);
+    const adjust = (cookie, query, action = true) => fetch(app.url + endpoint + query, { method: 'PATCH', headers: { cookie, ...(action ? { 'X-Bookers-Upload': '1' } : {}) } });
+    assert.equal((await adjust(tablet1, '?y=100&version=' + first.callZPhotoVersion)).status, 403);
+    assert.equal((await adjust(admin, '?y=100&version=' + first.callZPhotoVersion, false)).status, 400);
+    assert.equal((await adjust(admin, '?y=101&version=' + first.callZPhotoVersion)).status, 400);
+    assert.equal((await adjust(admin, '?y=100&version=stale')).status, 409);
+    const changed = await adjust(admin, '?x=50&y=100&version=' + first.callZPhotoVersion);
+    assert.equal(changed.status, 200);
+    const second = await changed.json();
+    assert.deepEqual(second.callZPhotoCrop, { adjustable: true, x: 50, y: 100 });
+    assert.notEqual(second.callZPhotoVersion, first.callZPhotoVersion);
+    pixel = await readPixel();
+    assert(pixel[2] > 240 && pixel[0] < 20, 'bottom crop contains the blue portion');
+    assert.equal(await settings(tablet2), second.callZPhotoVersion);
+    assert.deepEqual((await (await get('/api/admin/settings', admin)).json()).callZPhotoCrop, second.callZPhotoCrop);
+  });
+
   it('rejects bad uploads without replacing the current photo', async () => {
     const version = await settings(tablet1);
     assert.equal((await upload(admin, Buffer.from('<svg/>'), 'image/svg+xml')).status, 400);
@@ -72,6 +109,7 @@ describe('Call Z profile photo', () => {
     assert.equal(await settings(tablet1), null);
     assert.equal(await settings(tablet2), null);
     assert.equal((await get(imagePath, tablet1)).status, 404);
+    assert.equal((await get(endpoint + '/source', admin)).status, 404);
   });
   it('serves uploaded portraits through the Vite development middleware too', async () => {
     const middleware = photoApi(app.db);
