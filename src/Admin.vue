@@ -676,13 +676,6 @@ async function chooseCallZPhoto(file: File) {
   }
 }
 
-function callZDashboardPreview(memberId: number) {
-  const hash = callZPhotoDraftUrl.value
-    ? '#call-z-photo-preview=' + encodeURIComponent(callZPhotoDraftUrl.value)
-    : '';
-  return sitePath(`/?memberId=${memberId}`) + hash;
-}
-
 watch(view, active => { if (active !== 'profile-photo') discardCallZPhoto(); });
 onUnmounted(discardCallZPhoto);
 
@@ -1290,23 +1283,19 @@ async function publish() {
       <h1>Call Z profile photo</h1>
       <p class="admin-subtitle">Shown above Call Z on every family tablet.</p>
       <section class="call-z-photo-settings">
-        <img :src="displayedCallZPhoto" :alt="callZPhotoDraft ? 'Selected Call Z profile photo' : 'Current Call Z profile photo'" class="call-z-photo-preview" />
+        <div class="call-z-mini-preview" aria-label="Call Z dashboard preview">
+          <div class="call-station">
+            <img :src="displayedCallZPhoto" :alt="callZPhotoDraft ? 'Selected Call Z profile photo' : 'Current Call Z profile photo'" />
+            <span class="call-station-preview-button"><Video aria-hidden="true" /> Call Z</span>
+          </div>
+        </div>
         <div>
           <AdminMediaPicker accept="image/jpeg,image/png,image/webp" label="Change Call Z profile photo"
             title="Choose photo" :hint="callZPhotoChecking ? 'Checking…' : 'JPEG, PNG or WebP, up to 12 MB'"
             :disabled="callZPhotoBusy || callZPhotoChecking" @select="files => files[0] && chooseCallZPhoto(files[0])" />
         </div>
       </section>
-      <section class="call-z-dashboard-preview">
-        <h2>Preview on dashboard</h2>
-        <p class="admin-subtitle">{{ callZPhotoDraft ? 'Your new photo is not saved yet. Open a tablet preview to see how it will look.' : 'See the current photo in the family dashboard.' }}</p>
-        <div class="call-z-preview-links">
-          <a v-for="member in members" :key="member.id" class="tablet-preview-link"
-            :href="callZDashboardPreview(member.id)" target="_blank" rel="noopener">
-            <Tablet /><span>Preview {{ member.name }}’s device</span><ArrowRight />
-          </a>
-        </div>
-      </section>
+      <p v-if="callZPhotoDraft" class="admin-subtle call-z-draft-hint">Your new photo is not saved yet.</p>
       <div v-if="callZPhotoDraft" class="call-z-photo-actions">
         <button type="button" class="admin-secondary" :disabled="callZPhotoBusy || callZPhotoChecking" @click="discardCallZPhoto">Cancel</button>
         <button type="button" class="admin-primary" :disabled="callZPhotoBusy || callZPhotoChecking" @click="updateCallZPhoto(callZPhotoDraft)">

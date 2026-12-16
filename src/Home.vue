@@ -20,7 +20,7 @@ import { travelRequest } from './travelApi';
 
 const TravelMap = defineAsyncComponent(() => import('./TravelMap.vue'));
 
-const props = defineProps<{ profile?: string; draftCallZPhoto?: string }>();
+const props = defineProps<{ profile?: string }>();
 const params = new URLSearchParams(location.search);
 const travelDemo = import.meta.env.DEV && params.get('travels') === 'demo';
 const memberId = Number(props.profile ?? params.get('memberId') ?? params.get('granny'));
@@ -43,16 +43,9 @@ const tripDestinationPlace = ref<SavedPlace | null>(null);
 const tripTimezone = ref(texas);
 const tripHasCover = ref(false);
 const callZPhotoVersion = ref<string | null>(null);
-const draftPhotoFailed = ref(false);
-const callZPhotoUrl = computed(() => props.draftCallZPhoto && !draftPhotoFailed.value
-  ? props.draftCallZPhoto
-  : callZPhotoVersion.value
-    ? sitePath(`/api/settings/profile-photo?v=${encodeURIComponent(callZPhotoVersion.value)}`)
-    : photo('z'));
-function onCallZPhotoError() {
-  if (props.draftCallZPhoto && !draftPhotoFailed.value) draftPhotoFailed.value = true;
-  else callZPhotoVersion.value = null;
-}
+const callZPhotoUrl = computed(() => callZPhotoVersion.value
+  ? sitePath(`/api/settings/profile-photo?v=${encodeURIComponent(callZPhotoVersion.value)}`)
+  : photo('z'));
 const themeName = computed(() => theme.value?.name.toLowerCase());
 const themeStyle = computed(() => {
   if (!theme.value || themeName.value === 'blue' || themeName.value === 'purple') return undefined;
@@ -698,11 +691,9 @@ onMounted(() => {
   clockTimer = window.setInterval(() => { now.value = new Date(Date.now() + clockOffset); }, 1000);
   startRotation();
   motion.addEventListener('change', startRotation);
-  // Keep the dashboard visible while reviewing an unsaved portrait.
-  if (!props.draftCallZPhoto) {
-    resetIdleTimer();
-    for (const event of idleEvents) window.addEventListener(event, resetIdleTimer, { passive: true });
-  }
+  // Start idle timer and listen for activity
+  resetIdleTimer();
+  for (const event of idleEvents) window.addEventListener(event, resetIdleTimer, { passive: true });
 });
 onUnmounted(() => {
   if (pushSupported) navigator.serviceWorker.removeEventListener('message', openMailboxFromNotification);
@@ -723,9 +714,6 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="draftCallZPhoto" class="draft-photo-preview-notice" role="status">
-    {{ draftPhotoFailed ? 'Draft photo no longer available. Reopen the preview from photo settings.' : 'Unsaved photo preview · Your family tablets are unchanged' }}
-  </div>
   <div class="dashboard" :class="{ night, purple: themeName === 'purple', 'family-theme': themeStyle }" :style="themeStyle">
     <aside class="sidebar">
       <div class="brand"><strong>bookers.</strong><small>FAMILY PORTAL</small></div>
@@ -735,7 +723,7 @@ onUnmounted(() => {
         <button :aria-current="isTravelView ? 'page' : undefined" @click="openTravelMap()"><MapIcon /> Our Travels</button>
       </nav>
       <div class="call-station">
-        <img :src="callZPhotoUrl" alt="Portrait of Z" @error="onCallZPhotoError" />
+        <img :src="callZPhotoUrl" alt="Portrait of Z" @error="callZPhotoVersion = null" />
         <button :disabled="callQuietHours" :title="callQuietHours ? 'Available after 7 AM' : ''" @click="callZ()"><Video /> Call Z</button>
       </div>
     </aside>

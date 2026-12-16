@@ -31,9 +31,13 @@ describe('configuring the Call Z portrait', { skip: !chromePath && 'Chrome not f
     await admin.chooseFile(file);
     await admin.waitForText('Your new photo is not saved yet.');
     assert.match(await source(), /photos\/z\.jpg$/);
-    const previewHref = await admin.ev("document.querySelector('.call-z-preview-links a').href");
-    assert.match(previewHref, /#call-z-photo-preview=blob%3A/);
+    const previewSource = () => admin.ev("document.querySelector('.call-z-mini-preview img').getAttribute('src')");
+    assert.match(await previewSource(), /^blob:/);
+    assert.equal(await admin.ev("document.querySelector('.call-z-mini-preview .call-station-preview-button').innerText.trim()"), 'Call Z');
+    await waitFor(async () => (await admin.ev("document.querySelector('.call-z-mini-preview img').naturalWidth")) === 800,
+      { message: 'selected image to render in the inline preview' });
     await admin.click('Cancel');
+    assert.match(await previewSource(), /photos\/z\.jpg$/);
     assert.match(await source(), /photos\/z\.jpg$/);
     await admin.chooseFile(file);
     await admin.waitForText('Your new photo is not saved yet.');
