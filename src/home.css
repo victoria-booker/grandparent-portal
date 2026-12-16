@@ -577,3 +577,21 @@ dialog .mail-letter-button {
   color: #fff;
 }
 [aria-pressed="true"] .album-select-mark { background: var(--action); }
+
+
+/* Visible only in an authenticated admin's unsaved-photo preview. */
+.draft-photo-preview-notice {
+  position: fixed;
+  z-index: 20;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
+  padding: 8px 14px;
+  background: #172839;
+  color: #fff;
+  border-radius: 8px;
+  font-size: 13px;
+  text-align: center;
+  pointer-events: none;
+}

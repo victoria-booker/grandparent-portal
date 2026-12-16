@@ -630,11 +630,61 @@ interface FamilyResponse { members: Member[]; themes?: Theme[]; timezone?: strin
 
 const callZPhotoVersion = ref<string | null>(null);
 const callZPhotoBusy = ref(false);
+const callZPhotoChecking = ref(false);
+const callZPhotoDraft = ref<File | null>(null);
+const callZPhotoDraftUrl = ref('');
+let callZPhotoSelection = 0;
 const callZPhotoError = ref('');
 const { message: callZPhotoStatus, show: showCallZPhotoStatus, clear: clearCallZPhotoStatus } = useAdminSuccess();
 const callZPhotoUrl = computed(() => callZPhotoVersion.value
   ? sitePath(`/api/settings/profile-photo?v=${encodeURIComponent(callZPhotoVersion.value)}`)
   : photo('z'));
+
+const displayedCallZPhoto = computed(() => callZPhotoDraftUrl.value || callZPhotoUrl.value);
+
+function discardCallZPhoto() {
+  callZPhotoSelection++;
+  if (callZPhotoDraftUrl.value) URL.revokeObjectURL(callZPhotoDraftUrl.value);
+  callZPhotoDraft.value = null;
+  callZPhotoDraftUrl.value = '';
+  callZPhotoChecking.value = false;
+}
+
+async function chooseCallZPhoto(file: File) {
+  callZPhotoError.value = '';
+  clearCallZPhotoStatus();
+  if (!photoTypes.includes(file.type) || file.size > maxPhotoMb * 1024 * 1024) {
+    callZPhotoError.value = 'Choose a JPEG, PNG, or WebP image up to 12 MB.';
+    return;
+  }
+  const selection = ++callZPhotoSelection;
+  const url = URL.createObjectURL(file);
+  callZPhotoChecking.value = true;
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    if (selection !== callZPhotoSelection) { URL.revokeObjectURL(url); return; }
+    if (callZPhotoDraftUrl.value) URL.revokeObjectURL(callZPhotoDraftUrl.value);
+    callZPhotoDraft.value = file;
+    callZPhotoDraftUrl.value = url;
+  } catch {
+    URL.revokeObjectURL(url);
+    if (selection === callZPhotoSelection) callZPhotoError.value = 'This image could not be opened.';
+  } finally {
+    if (selection === callZPhotoSelection) callZPhotoChecking.value = false;
+  }
+}
+
+function callZDashboardPreview(memberId: number) {
+  const hash = callZPhotoDraftUrl.value
+    ? '#call-z-photo-preview=' + encodeURIComponent(callZPhotoDraftUrl.value)
+    : '';
+  return sitePath(`/?memberId=${memberId}`) + hash;
+}
+
+watch(view, active => { if (active !== 'profile-photo') discardCallZPhoto(); });
+onUnmounted(discardCallZPhoto);
 
 async function updateCallZPhoto(file: File | null) {
   if (callZPhotoBusy.value) return;
@@ -654,6 +704,7 @@ async function updateCallZPhoto(file: File | null) {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || 'Could not save the profile photo.');
     callZPhotoVersion.value = data.callZPhotoVersion ?? null;
+    discardCallZPhoto();
     showCallZPhotoStatus(file ? 'Profile photo updated.' : 'Default photo restored.');
   } catch (err) {
     callZPhotoError.value = err instanceof Error ? err.message : 'Could not save the profile photo.';
@@ -1239,15 +1290,31 @@ async function publish() {
       <h1>Call Z profile photo</h1>
       <p class="admin-subtitle">Shown above Call Z on every family tablet.</p>
       <section class="call-z-photo-settings">
-        <img :src="callZPhotoUrl" alt="Current Call Z profile photo" class="call-z-photo-preview" />
+        <img :src="displayedCallZPhoto" :alt="callZPhotoDraft ? 'Selected Call Z profile photo' : 'Current Call Z profile photo'" class="call-z-photo-preview" />
         <div>
           <AdminMediaPicker accept="image/jpeg,image/png,image/webp" label="Change Call Z profile photo"
-            title="Change photo" :hint="callZPhotoBusy ? 'Saving…' : 'JPEG, PNG or WebP, up to 12 MB'"
-            :disabled="callZPhotoBusy" @select="files => files[0] && updateCallZPhoto(files[0])" />
-          <button v-if="callZPhotoVersion" type="button" class="admin-secondary" :disabled="callZPhotoBusy"
-            @click="updateCallZPhoto(null)">Restore default photo</button>
+            title="Choose photo" :hint="callZPhotoChecking ? 'Checking…' : 'JPEG, PNG or WebP, up to 12 MB'"
+            :disabled="callZPhotoBusy || callZPhotoChecking" @select="files => files[0] && chooseCallZPhoto(files[0])" />
         </div>
       </section>
+      <section class="call-z-dashboard-preview">
+        <h2>Preview on dashboard</h2>
+        <p class="admin-subtitle">{{ callZPhotoDraft ? 'Your new photo is not saved yet. Open a tablet preview to see how it will look.' : 'See the current photo in the family dashboard.' }}</p>
+        <div class="call-z-preview-links">
+          <a v-for="member in members" :key="member.id" class="tablet-preview-link"
+            :href="callZDashboardPreview(member.id)" target="_blank" rel="noopener">
+            <Tablet /><span>Preview {{ member.name }}’s device</span><ArrowRight />
+          </a>
+        </div>
+      </section>
+      <div v-if="callZPhotoDraft" class="call-z-photo-actions">
+        <button type="button" class="admin-secondary" :disabled="callZPhotoBusy || callZPhotoChecking" @click="discardCallZPhoto">Cancel</button>
+        <button type="button" class="admin-primary" :disabled="callZPhotoBusy || callZPhotoChecking" @click="updateCallZPhoto(callZPhotoDraft)">
+          {{ callZPhotoBusy ? 'Saving…' : 'Save photo' }}
+        </button>
+      </div>
+      <button v-else-if="callZPhotoVersion" type="button" class="admin-secondary call-z-restore" :disabled="callZPhotoBusy || callZPhotoChecking"
+        @click="updateCallZPhoto(null)">Restore default photo</button>
       <p v-if="callZPhotoError" class="admin-error" role="alert">{{ callZPhotoError }}</p>
       <p v-if="callZPhotoStatus" class="admin-status" role="status">{{ callZPhotoStatus }}</p>
     </template>
@@ -1684,3 +1751,4 @@ async function publish() {
     </dialog>
   </main>
 </template>
+

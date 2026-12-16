@@ -29,6 +29,15 @@ describe('configuring the Call Z portrait', { skip: !chromePath && 'Chrome not f
   it('lets an admin upload a picture and resets the tablet without changing the Call Z action', async () => {
     assert.match(await source(), /photos\/z\.jpg$/);
     await admin.chooseFile(file);
+    await admin.waitForText('Your new photo is not saved yet.');
+    assert.match(await source(), /photos\/z\.jpg$/);
+    const previewHref = await admin.ev("document.querySelector('.call-z-preview-links a').href");
+    assert.match(previewHref, /#call-z-photo-preview=blob%3A/);
+    await admin.click('Cancel');
+    assert.match(await source(), /photos\/z\.jpg$/);
+    await admin.chooseFile(file);
+    await admin.waitForText('Your new photo is not saved yet.');
+    await admin.click('Save photo');
     await admin.waitForText('Profile photo updated.');
     await waitFor(async () => /api\/settings\/profile-photo\?v=/.test(await source()) && await loaded(),
       { timeout: 45000, message: 'new portrait on the paired tablet' });
@@ -39,3 +48,4 @@ describe('configuring the Call Z portrait', { skip: !chromePath && 'Chrome not f
       { timeout: 45000, message: 'default portrait restored on paired tablet' });
   });
 });
+

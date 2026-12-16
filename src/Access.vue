@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue';
 import { accessRequest } from './access';
 import type { Session } from './access';
 import { pagePath, sitePath } from './paths';
@@ -10,6 +10,13 @@ const wantsPairing = pagePath === '/pair';
 const Admin = defineAsyncComponent(() => import('./Admin.vue'));
 const Home = defineAsyncComponent(() => import('./Home.vue'));
 const session = ref<Session | null>(null);
+// Only an authenticated admin preview can use a local, same-origin draft photo.
+// The fragment is never sent to the server.
+const draftCallZPhoto = computed(() => {
+  if (session.value?.role !== 'admin') return undefined;
+  const draft = new URLSearchParams(location.hash.slice(1)).get('call-z-photo-preview');
+  return draft?.startsWith('blob:' + location.origin + '/') ? draft : undefined;
+});
 const loaded = ref(false);
 const loadFailed = ref(false);
 const activating = ref(false);
@@ -81,7 +88,7 @@ async function submit() {
 
 <template>
   <Admin v-if="loaded && !loadFailed && adminPage && session?.role === 'admin'" :account="session.subject" />
-  <Home v-else-if="loaded && !loadFailed && !adminPage && !wantsPairing && session" :profile="session.role === 'tablet' ? session.subject : undefined" />
+  <Home v-else-if="loaded && !loadFailed && !adminPage && !wantsPairing && session" :profile="session.role === 'tablet' ? session.subject : undefined" :draft-call-z-photo="draftCallZPhoto" />
   <Home v-else-if="loaded && !loadFailed && wantsPairing && session?.role === 'tablet'" :profile="session.subject" />
   <main v-else class="bookers-admin">
     <header class="admin-header"><a :href="sitePath('/')">bookers.</a></header>
@@ -116,3 +123,4 @@ async function submit() {
     </template>
   </main>
 </template>
+
