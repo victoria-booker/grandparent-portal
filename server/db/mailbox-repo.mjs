@@ -1,16 +1,21 @@
 export function createMailboxRepository(db) {
   return {
-    listForMember(memberId) {
+    listForMember(memberId, { scope = 'all', since = '' } = {}) {
+      const filter = scope === 'recent' ? ' AND (nr.read = 0 OR n.created >= ?)'
+        : scope === 'memories' ? ' AND EXISTS (SELECT 1 FROM mailbox_attachments a WHERE a.note_id = n.id)' : '';
+      const args = scope === 'recent' ? [memberId, since] : [memberId];
+      const message = scope === 'memories' ? "'' AS message" : 'n.message';
       const notes = db.prepare(`
-        SELECT n.id, n.sender, n.subject, n.message, n.created, nr.read
+        SELECT n.id, n.sender, n.subject, ${message}, n.created, nr.read
         FROM mailbox_notes n JOIN note_recipients nr ON nr.note_id = n.id
-        WHERE nr.member_id = ? ORDER BY n.id DESC
-      `).all(memberId);
+        WHERE nr.member_id = ?${filter} ORDER BY n.id DESC
+      `).all(...args);
       const attachments = db.prepare(`
         SELECT a.id, a.name, a.mime, a.note_id
         FROM mailbox_attachments a JOIN note_recipients nr ON nr.note_id = a.note_id
-        WHERE nr.member_id = ? ORDER BY a.id
-      `).all(memberId);
+        JOIN mailbox_notes n ON n.id = a.note_id
+        WHERE nr.member_id = ?${filter} ORDER BY a.id
+      `).all(...args);
       const byNote = new Map();
       for (const { note_id, ...item } of attachments) {
         if (!byNote.has(note_id)) byNote.set(note_id, []);
@@ -70,3 +75,4 @@ export function createMailboxRepository(db) {
     },
   };
 }
+

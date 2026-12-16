@@ -7,8 +7,7 @@ import { mailboxAttachmentPath } from './mailboxApi';
 import type { MailboxNote } from './mailboxApi';
 import { sitePath } from './paths';
 
-const props = defineProps<{ note: MailboxNote; memberId: number; opened: boolean; dateLabel: string; phoneDeliveryReady?: boolean }>();
-const emit = defineEmits<{ open: [] }>();
+const props = defineProps<{ note: MailboxNote; memberId: number; animate: boolean; dateLabel: string; phoneDeliveryReady?: boolean }>();
 const vFocusLetter = { mounted: (element: HTMLElement) => element.focus({ preventScroll: true }) };
 
 const subject = computed(() => props.note.subject || 'Special message');
@@ -16,22 +15,9 @@ const attachmentUrl = (id: number) => sitePath(mailboxAttachmentPath(id, props.m
 </script>
 
 <template>
-  <article class="mail-letter" :class="{ 'mail-letter-open': opened }">
-    <button v-if="!opened" type="button" class="mail-letter-button" :aria-label="'Open ' + subject + ' from ' + note.sender" @click="emit('open')">
-      <span class="mail-envelope" aria-hidden="true">
-        <span class="mail-envelope-paper"></span>
-        <span class="mail-envelope-front"></span>
-        <span class="mail-envelope-flap"></span>
-        <span class="mail-envelope-seal">♥</span>
-      </span>
-      <span>
-        <strong class="mail-letter-subject">{{ subject }}</strong>
-        <small>{{ note.read ? 'From ' : 'New from ' }}{{ note.sender }} · {{ dateLabel }}</small>
-        <small>Tap to open</small>
-      </span>
-    </button>
-    <div v-else class="mail-letter-reveal">
-      <div class="mail-letter-animation" aria-hidden="true">
+  <article class="mail-letter" :class="{ 'mail-letter-open': animate }">
+    <div class="mail-letter-reveal">
+      <div v-if="animate" class="mail-letter-animation" aria-hidden="true">
         <span class="mail-envelope">
           <span class="mail-envelope-paper"></span>
           <span class="mail-envelope-front"></span>
@@ -82,3 +68,4 @@ const attachmentUrl = (id: number) => sitePath(mailboxAttachmentPath(id, props.m
   color: #fff;
 }
 </style>
+

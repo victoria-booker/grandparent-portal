@@ -4,6 +4,7 @@ import { readFile, truncate, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { chromePath, launchBrowser, viewports, waitFor } from '../helpers/browser.mjs';
 import { fakeMp4, pairTablet, signInAdmin, startApp } from '../helpers/server.mjs';
 
@@ -99,6 +100,10 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
   assert.equal(range.status, 206);
   assert.deepEqual(Buffer.from(await range.arrayBuffer()), (await readFile(clip)).subarray(4, 8));
   assert.equal((await fetch(videoPath + '?memberId=2', { headers: { cookie: cCookie } })).status, 404);
+  await v.click('Open Saturday photos from Z');
+  await v.waitForText('This one is for Granny V.');
+  assert.equal(await v.ev("document.querySelectorAll('.mail-letter').length"), 1);
+  assert.equal(await v.ev("Boolean(document.querySelector('.mail-letter-animation'))"), false);
   assert(await v.hasButton('Save photo'));
   assert(await v.hasButton('Download video'));
   const download = await fetch(videoPath + '?memberId=1&download=1', {
@@ -140,16 +145,18 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
     });
     assert.equal(response.status, 201);
   }
+  // The older delivered photo remains in Special Memories, but no longer in recent mail.
+  const db = new DatabaseSync(app.db);
+  db.prepare('UPDATE mailbox_notes SET created = ? WHERE id = ?').run(new Date(Date.now() - 40 * 86_400_000).toISOString(), vNotes[0].id);
+  db.close();
   await v.goto(app.url, 'Mailbox (9)');
   await v.click('Mailbox (9)');
-  assert.equal(await v.ev("document.querySelectorAll('.mail-letter').length"), 10);
-  await v.click('Older messages');
-  assert.equal(await v.ev("document.querySelectorAll('.mail-letter').length"), 11);
-
-  await v.click('Close');
-  await v.click('Family Album');
+  assert.equal(await v.ev("document.querySelectorAll('.mailbox-new').length"), 9);
+  assert.equal(await v.ev("document.querySelectorAll('.mailbox-history-row').length"), 1);
+  assert.equal(await v.hasButton('Open Saturday photos from Z'), false);
+  assert.equal(await v.hasButton('Older messages'), false);
+  await v.click('View More Memories');
   await v.waitForText('Special Memories');
-  await v.click('Special Memories 3 photos & videos');
   await v.click('Open photo: Saturday photos');
   assert(await v.ev("Boolean(document.querySelector('.viewer img[src*=mailbox]'))"));
   assert(await v.ev("Boolean(document.querySelector('.viewer-photo-actions a[href*=mailbox], .viewer-photo-actions button'))"),
@@ -180,3 +187,4 @@ test('delivers family notes to the selected tablets and tracks reads per Granny'
     await waitFor(() => hasPoster('.album-grid img'), { message: 'video tile to show a frame' });
   }
 });
+
