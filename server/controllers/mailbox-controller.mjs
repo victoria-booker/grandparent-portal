@@ -100,7 +100,7 @@ export function createMailboxController(mailboxRepo, json, notify = async () => 
         let end = fileSize - 1;
         let status = 200;
         const headers = {
-          'Content-Type': att.mime, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store',
+          'Content-Type': att.mime, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=86400, immutable',
           'X-Content-Type-Options': 'nosniff',
         };
         if (url.searchParams.get('download') === '1') {

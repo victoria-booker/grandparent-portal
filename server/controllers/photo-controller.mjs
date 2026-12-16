@@ -68,11 +68,14 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
     return photoRepo.setThumb(id, bytes) ? json(res, 200, {}) : json(res, 404, { error: 'Memory not found.' });
   }
 
+  const immutable = 'private, max-age=86400, immutable';
+  const shortCache = 'private, max-age=300';
+
   function serveAlbumCover(res, albumId) {
     const cover = photoRepo.getCoverImage(albumId);
     if (!cover) return json(res, 404, { error: 'Album cover unavailable.' });
     res.writeHead(200, { 'Content-Type': cover.mime, 'Content-Length': cover.bytes.length,
-      'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+      'Cache-Control': shortCache, 'X-Content-Type-Options': 'nosniff' });
     return res.end(cover.bytes);
   }
 
@@ -112,7 +115,7 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
       const row = photoRepo.getThumbForMember(thumbRoute[1], id);
       if (!row) return json(res, 404, { error: 'Thumbnail unavailable.' });
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': row.thumb.length,
-        'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+        'Cache-Control': immutable, 'X-Content-Type-Options': 'nosniff' });
       return res.end(row.thumb);
     }
 
@@ -125,7 +128,7 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
       if (!row) return json(res, 404, { error: 'Photo unavailable.' });
       if (row.kind === 'video') return photoRepo.sendVideo(req, res, image[1], row.mime);
       res.writeHead(200, { 'Content-Type': row.mime, 'Content-Length': row.bytes.length,
-        'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+        'Cache-Control': immutable, 'X-Content-Type-Options': 'nosniff' });
       return res.end(row.bytes);
     }
 
@@ -237,7 +240,7 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
         if (!row) return json(res, 404, { error: 'Photo unavailable.' });
         if (row.kind === 'video') return photoRepo.sendVideo(req, res, adminItem[1], row.mime);
         res.writeHead(200, { 'Content-Type': row.mime, 'Content-Length': row.bytes.length,
-          'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+          'Cache-Control': immutable, 'X-Content-Type-Options': 'nosniff' });
         return res.end(row.bytes);
       }
       if (req.method !== 'DELETE') return json(res, 405, { error: 'Method unavailable.' });
@@ -257,7 +260,7 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
         const row = photoRepo.getThumb(adminThumb[1]);
         if (!row) return json(res, 404, { error: 'Thumbnail unavailable.' });
         res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': row.thumb.length,
-          'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+          'Cache-Control': immutable, 'X-Content-Type-Options': 'nosniff' });
         return res.end(row.thumb);
       }
       if (req.method !== 'POST') return json(res, 405, { error: 'Method unavailable.' });

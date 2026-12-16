@@ -323,7 +323,7 @@ export function createPhotoRepository(db, mediaDir) {
       }
       const headers = {
         'Content-Type': mime, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes',
-        'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, max-age=86400, immutable', 'X-Content-Type-Options': 'nosniff',
       };
       if (status === 206) headers['Content-Range'] = `bytes ${start}-${end}/${info.size}`;
       res.writeHead(status, headers);
