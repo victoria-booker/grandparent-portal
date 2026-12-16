@@ -103,7 +103,8 @@ const formattedDepartureDate = computed(() => Number.isFinite(departureDay.value
   ? new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'UTC' })
     .format(new Date(departureDay.value * 86_400_000))
   : '');
-const destinationLabel = computed(() => tripDestinationName.value);
+const destinationLabel = computed(() =>
+  tripDestinationPlace.value ? shortPlaceLabel(tripDestinationPlace.value) : tripDestinationName.value);
 const currentLocationLabel = computed(() => effectiveSavedPlace.value
   ? shortPlaceLabel(effectiveSavedPlace.value)
   : familyDestination.value.label ?? familyDestination.value.title);

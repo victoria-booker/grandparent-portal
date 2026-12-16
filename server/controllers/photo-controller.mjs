@@ -69,7 +69,7 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
   }
 
   function serveAlbumCover(res, albumId) {
-    const cover = photoRepo.getUploadedCover(albumId);
+    const cover = photoRepo.getCoverImage(albumId);
     if (!cover) return json(res, 404, { error: 'Album cover unavailable.' });
     res.writeHead(200, { 'Content-Type': cover.mime, 'Content-Length': cover.bytes.length,
       'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });

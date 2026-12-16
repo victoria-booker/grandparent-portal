@@ -91,6 +91,15 @@ export function createPhotoRepository(db, mediaDir) {
       return db.prepare('SELECT mime, bytes FROM album_cover_images WHERE album_id = ?').get(id);
     },
 
+    getCoverImage(id) {
+      return this.getUploadedCover(id)
+        ?? db.prepare(`
+          SELECT p.mime, p.bytes FROM photos p
+          JOIN albums a ON a.cover_photo_id = p.id
+          WHERE a.id = ? AND (p.kind = 'photo' OR p.thumb IS NOT NULL)
+        `).get(id);
+    },
+
     canViewAlbum(id, memberId) {
       return Boolean(db.prepare(`
         SELECT 1 FROM albums a
@@ -144,7 +153,8 @@ export function createPhotoRepository(db, mediaDir) {
         SELECT p.id, p.caption, p.sender, p.orientation, p.created, p.album, p.location,
           p.kind, p.place_id, p.thumb IS NOT NULL AS has_thumb,
           a.cover_photo_id IS p.id AND (p.kind = 'photo' OR p.thumb IS NOT NULL) AS is_album_cover,
-          a.id AS album_id, a.cover_x, a.cover_y, uploaded.version AS uploaded_cover_version
+          a.id AS album_id, a.cover_x, a.cover_y,
+          COALESCE(uploaded.version, a.cover_photo_id) AS uploaded_cover_version
         FROM photos p JOIN photo_recipients pr ON pr.photo_id = p.id
         LEFT JOIN albums a ON a.name_key = LOWER(TRIM(p.album))
         LEFT JOIN album_cover_images uploaded ON uploaded.album_id = a.id
