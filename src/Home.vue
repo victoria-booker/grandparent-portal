@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ArrowRight, Check, ChevronLeft, ChevronRight, Download, House, Image, Mail, Map as MapIcon, MapPin, Moon, Play, Sun, Video } from 'lucide-vue-next';
-import { departure, memories, photo, still, texas, thailand, travelDemoMemories } from './demo';
+import { memories, photo, still, texas, thailand, travelDemoMemories } from './demo';
 
 import type { Memory } from './demo';
 import SavePhotoButton from './SavePhotoButton.vue';
@@ -14,8 +14,8 @@ import { mailboxAttachmentPath, mailboxRequest } from './mailboxApi';
 import { enableMailboxPush, hasMailboxPush, supportsMailboxPush } from './mailboxPush';
 import type { MailboxNote } from './mailboxApi';
 import { sitePath } from './paths';
-import { currentTravelPlace, groupTravelMemories } from './travels';
-import type { TravelPlace, TravelSettings } from './travels';
+import { currentTravelPlace, groupTravelMemories, shortPlaceLabel } from './travels';
+import type { SavedPlace, TravelPlace, TravelSettings } from './travels';
 import { travelRequest } from './travelApi';
 
 const TravelMap = defineAsyncComponent(() => import('./TravelMap.vue'));
@@ -26,13 +26,22 @@ const travelDemo = import.meta.env.DEV && params.get('travels') === 'demo';
 const memberId = Number(props.profile ?? params.get('memberId') ?? params.get('granny'));
 const fullPortraitPreview = params.get('portrait') === 'full';
 const samplePortrait = memories.findIndex(memory => memory.orientation === 'portrait' && !memory.companion);
-const now = ref(new Date());
+const previewDate = import.meta.env.DEV && !props.profile ? params.get('previewDate') ?? '' : '';
+const previewTime = /^\d{4}-\d{2}-\d{2}$/.test(previewDate) ? Date.parse(`${previewDate}T12:00:00Z`) : NaN;
+const clockOffset = Number.isFinite(previewTime) ? previewTime - Date.now() : 0;
+const now = ref(new Date(Date.now() + clockOffset));
 const featured = ref(fullPortraitPreview ? samplePortrait : 0);
 const dialog = ref<HTMLDialogElement>();
 const notice = ref<'Mailbox' | 'Call Z'>('Mailbox');
 const whatsappNumber = ref('');
 const displayName = ref('');
 const theme = ref<{ name: string; primaryColor: string; accentColor: string; background: string } | null>(null);
+const tripDepartureDate = ref('');
+const tripDestinationName = ref('');
+const tripDestinationTimezone = ref('');
+const tripDestinationPlace = ref<SavedPlace | null>(null);
+const tripTimezone = ref(texas);
+const tripHasCover = ref(false);
 const themeName = computed(() => theme.value?.name.toLowerCase());
 const themeStyle = computed(() => {
   if (!theme.value || themeName.value === 'blue' || themeName.value === 'purple') return undefined;
@@ -60,8 +69,16 @@ const alertedNotes = new Set<number>();
 const newDelivery = ref<MailboxNote>();
 const acknowledgedNotes = new Set<number>();
 
-const beforeDeparture = computed(() => +now.value < departure);
-const zone = computed(() => beforeDeparture.value ? texas : thailand);
+const departureDay = computed(() => Date.parse(tripDepartureDate.value.slice(0, 10)) / 86_400_000);
+const showTripCountdown = computed(() => Boolean(tripDestinationName.value) && daysLeft.value > 0);
+const homeZone = computed(() => {
+  const configuredZone = tripTimezone.value || texas;
+  const placeZone = (travelSettings.value?.current ?? travelSettings.value?.defaultPlace)?.timezone || configuredZone;
+  const afterTripInPreview = Number.isFinite(previewTime) && Number.isFinite(departureDay.value) &&
+    calendarDay(now.value, placeZone) >= departureDay.value;
+  return afterTripInPreview ? tripDestinationTimezone.value || configuredZone : configuredZone;
+});
+const zone = computed(() => effectiveSavedPlace.value?.timezone || homeZone.value);
 const familyToday = computed(() => calendarDay(now.value, zone.value));
 const clock = computed(() => new Intl.DateTimeFormat('en-US', {
   timeZone: zone.value, hour: 'numeric', minute: '2-digit',
@@ -81,12 +98,16 @@ const dayPart = computed(() => night.value ? 'night' : hour.value < 12 ? 'mornin
 const weekday = computed(() => new Intl.DateTimeFormat('en-US', {
   timeZone: zone.value, weekday: 'long',
 }).format(now.value));
-const daysLeft = computed(() => {
-  const [year, month, day] = new Intl.DateTimeFormat('en-CA', {
-    timeZone: texas, year: 'numeric', month: '2-digit', day: '2-digit',
-  }).format(now.value).split('-').map(Number);
-  return Math.max(0, (Date.UTC(2027, 1, 28) - Date.UTC(year, month - 1, day)) / 86400000);
-});
+const daysLeft = computed(() => Math.max(0, (departureDay.value - familyToday.value) || 0));
+const formattedDepartureDate = computed(() => Number.isFinite(departureDay.value)
+  ? new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'UTC' })
+    .format(new Date(departureDay.value * 86_400_000))
+  : '');
+const destinationLabel = computed(() => tripDestinationName.value);
+const currentLocationLabel = computed(() => effectiveSavedPlace.value
+  ? shortPlaceLabel(effectiveSavedPlace.value)
+  : familyDestination.value.label ?? familyDestination.value.title);
+const tripCoverUrl = computed(() => tripHasCover.value ? sitePath('/api/settings/trip-cover') : photo('villa'));
 const albumLimit = 40;
 const albumRefreshMs = 60 * 60 * 1000;
 let nextAlbumRefresh = Date.now() + albumRefreshMs;
@@ -195,9 +216,25 @@ interface Album { key: string; title: string; memories: Memory[] }
 const view = ref<'home' | 'albums' | 'album' | 'travels' | 'travel-gallery'>('home');
 const openPlaceKey = ref('');
 const travelSettings = ref<TravelSettings>();
+const effectiveSavedPlace = computed(() => {
+  const settings = travelSettings.value;
+  const current = settings?.current;
+  if (current?.name.trim().toLowerCase() === 'texas' && homeZone.value === texas &&
+      /^texas(?:, (?:united states|usa))?$/i.test(current.label.trim())) {
+    return settings?.defaultPlace ?? null;
+  }
+  return current ?? settings?.defaultPlace ?? null;
+});
 const defaultCurrent = computed(() => travelDemo
-  ? currentTravelPlace(null, false)
-  : currentTravelPlace(travelSettings.value?.current ?? null, beforeDeparture.value, travelSettings.value?.defaultPlace));
+  ? currentTravelPlace(null, thailand)
+  : currentTravelPlace(effectiveSavedPlace.value, homeZone.value));
+const tripMapPlace = computed(() => {
+  const place = tripDestinationPlace.value;
+  return showTripCountdown.value && place
+    ? { key: place.id, title: place.name, label: place.label, point: place, cover: tripCoverUrl.value, memories: [] }
+    : null;
+});
+const mapFocusKey = ref('');
 const travelPlaces = computed(() => {
   const destinations = travelDemo
     ? groupTravelMemories(travelDemoMemories)
@@ -205,33 +242,50 @@ const travelPlaces = computed(() => {
   const current = defaultCurrent.value;
   if (current.point && !destinations.some(d => d.key === current.key))
     destinations.push(current);
+  const trip = tripMapPlace.value;
+  if (trip && !destinations.some(place => place.key === trip.key)) destinations.push(trip);
   return destinations;
 });
 const familyDestination = computed(() => {
   const current = defaultCurrent.value;
+  if (!current.point) return current;
   return travelPlaces.value.find(place => place.key === current.key ||
     (place.title.toLowerCase() === current.title.toLowerCase() &&
       place.point && current.point && Math.abs(place.point.lat - current.point.lat) < 0.25 &&
       Math.abs(place.point.lng - current.point.lng) < 0.25)) ?? current;
 });
 const selectedPlace = computed<TravelPlace | undefined>(() =>
-  openPlaceKey.value === defaultCurrent.value.key ? familyDestination.value :
+  defaultCurrent.value.point && openPlaceKey.value === defaultCurrent.value.key ? familyDestination.value :
     travelPlaces.value.find(place => place.key === openPlaceKey.value) ?? travelPlaces.value[0]);
 const isTravelView = computed(() => view.value === 'travels' || view.value === 'travel-gallery');
-let travelRequestId = 0;
+let travelRefresh: Promise<void> | undefined;
+
+function refreshTravelSettings() {
+  if (travelRefresh) return travelRefresh;
+  travelRefresh = travelRequest<TravelSettings>('/api/travel')
+    .then(settings => {
+      const wasFollowingFamily = openPlaceKey.value === defaultCurrent.value.key;
+      travelSettings.value = settings;
+      if (wasFollowingFamily) openPlaceKey.value = defaultCurrent.value.key;
+    })
+    .catch(() => { /* Keep the last known location while reconnecting. */ })
+    .finally(() => { travelRefresh = undefined; });
+  return travelRefresh;
+}
 
 async function openTravelMap(current = false) {
-  const requestId = ++travelRequestId;
+  mapFocusKey.value = '';
   if (current) openPlaceKey.value = defaultCurrent.value.key;
   view.value = 'travels';
-  try {
-    const settings = await travelRequest<TravelSettings>('/api/travel');
-    if (requestId !== travelRequestId) return;
-    travelSettings.value = settings;
-    if (current && view.value === 'travels') openPlaceKey.value = defaultCurrent.value.key;
-  } catch {
-    // Previously loaded locations and their galleries remain available while the map reconnects.
-  }
+  if (!travelDemo) await refreshTravelSettings();
+}
+function openTripMap() {
+  const trip = tripMapPlace.value;
+  if (!trip) return;
+  openPlaceKey.value = trip.key;
+  mapFocusKey.value = trip.key;
+  view.value = 'travels';
+  void refreshTravelSettings();
 }
 const openAlbumKey = ref('');
 const selectingPhotos = ref(false);
@@ -260,6 +314,8 @@ function albumCover(album: Album) {
       memory.album?.trim().toLowerCase() !== 'special memories' && still(memory));
     if (regularCover) return regularCover;
   } else {
+    const uploaded = album.memories.find(memory => memory.albumCoverImage);
+    if (uploaded?.albumCoverImage) return { ...uploaded, image: uploaded.albumCoverImage, thumb: undefined, kind: 'photo' as const };
     const chosenCover = album.memories.find(memory => memory.isAlbumCover && still(memory));
     if (chosenCover) return chosenCover;
   }
@@ -539,6 +595,14 @@ async function loadSettings() {
       whatsappNumber.value = data.whatsapp || '';
       displayName.value = data.displayName || '';
       theme.value = data.theme ?? null;
+      if (data.trip) {
+        tripDepartureDate.value = data.trip.departureDate || '';
+        tripDestinationName.value = data.trip.destinationName || '';
+        tripDestinationTimezone.value = data.trip.destinationTimezone || '';
+        tripDestinationPlace.value = data.trip.destinationPlace ?? null;
+        tripTimezone.value = data.trip.timezone || texas;
+        tripHasCover.value = data.trip.hasCover ?? false;
+      }
     }
   } catch { /* keep whatever we have */ }
 }
@@ -557,7 +621,10 @@ function refreshDashboard() {
   void refreshFamilyPhotos();
   void refreshMailbox();
   void loadPhoneDelivery();
-  if (++settingsRefreshCount % 3 === 0) void loadSettings();
+  if (++settingsRefreshCount % 3 === 0) {
+    void loadSettings();
+    if (!travelDemo) void refreshTravelSettings();
+  }
 }
 
 function showNotice(title: typeof notice.value) {
@@ -610,11 +677,12 @@ onMounted(() => {
   }
   if (travelDemo) void openTravelMap();
   void loadSettings();
+  if (!travelDemo) void refreshTravelSettings();
   refreshDashboard();
   feedTimer = window.setInterval(refreshDashboard, 10000);
   document.addEventListener('visibilitychange', refreshDashboard);
   document.addEventListener('visibilitychange', handleVisibilityForWakeLock);
-  clockTimer = window.setInterval(() => { now.value = new Date(); }, 1000);
+  clockTimer = window.setInterval(() => { now.value = new Date(Date.now() + clockOffset); }, 1000);
   startRotation();
   motion.addEventListener('change', startRotation);
   // Start idle timer and listen for activity
@@ -678,22 +746,27 @@ onUnmounted(() => {
             <span>{{ hero.sender }} · {{ photoDate }}</span>
           </figcaption>
         </figure>
-        <section class="location" aria-label="Family location and time">
-          <img :src="photo('villa')" alt="Villa with a pool in Hua Hin, Thailand" />
-          <div v-if="beforeDeparture" class="location-info">
-            <span class="muted">OUR NEXT ADVENTURE</span>
-            <strong class="clock">{{ daysLeft }} {{ daysLeft === 1 ? 'day' : 'days' }}</strong>
-            <strong>Until Thailand</strong>
-            <span class="muted">February 28, 2027</span>
-            <span class="muted">Texas · {{ clock }}</span>
-          </div>
-          <div v-else class="location-info">
-            <Moon v-if="night" class="moon" aria-label="Night" />
-            <Sun v-else class="sun" aria-label="Day" />
-            <strong class="clock">{{ clock }}</strong>
-            <span class="muted">{{ weekday }} {{ dayPart }}</span>
-            <strong>Hua Hin, Thailand</strong>
-            <a href="#travels" @click.prevent="openTravelMap(true)"><MapPin /> View map</a>
+        <section class="location" :class="showTripCountdown ? 'location-countdown' : 'location-current'" :aria-label="showTripCountdown ? 'Upcoming trip' : 'Family location and time'">
+          <img :src="tripCoverUrl" :alt="showTripCountdown ? destinationLabel : currentLocationLabel" />
+          <div class="location-info">
+            <template v-if="showTripCountdown">
+              <span class="muted">OUR NEXT ADVENTURE</span>
+              <strong class="clock">{{ daysLeft }} {{ daysLeft === 1 ? 'day' : 'days' }}</strong>
+              <strong>Until {{ destinationLabel }}</strong>
+              <span class="muted">{{ formattedDepartureDate }}</span>
+              <a v-if="tripMapPlace" href="#travels" @click.prevent="openTripMap"><MapPin /> View on map</a>
+            </template>
+            <template v-else>
+              <span class="muted location-current-label">WHERE WE ARE NOW</span>
+              <div class="location-clock">
+                <Moon v-if="night" class="moon" aria-label="Night" />
+                <Sun v-else class="sun" aria-label="Day" />
+                <strong class="clock">{{ clock }}</strong>
+              </div>
+              <span class="muted">{{ weekday }} {{ dayPart }}</span>
+              <strong>{{ currentLocationLabel }}</strong>
+              <a href="#travels" @click.prevent="openTravelMap(Boolean(familyDestination.point))"><MapPin /> {{ familyDestination.point ? 'Find us on the map' : 'View on map' }}</a>
+            </template>
           </div>
         </section>
       </div>
@@ -729,7 +802,7 @@ onUnmounted(() => {
         <button class="mail" @click="showNotice('Mailbox')"><Mail /> Mailbox{{ unreadNotes ? ' (' + unreadNotes + ')' : '' }}</button>
       </header>
       <TravelMap v-if="view === 'travels'" :places="travelPlaces" :selected="selectedPlace"
-        :current="familyDestination" :settings="travelSettings" @find="openTravelMap(true)" @select="openPlaceKey = $event"
+        :current="familyDestination" :settings="travelSettings" :focus-key="mapFocusKey" @find="openTravelMap(true)" @select="openPlaceKey = $event"
         @gallery="view = 'travel-gallery'" @memory="openViewer" />
       <div v-else class="album-body">
         <div v-if="view === 'albums'">
@@ -737,7 +810,7 @@ onUnmounted(() => {
             <li v-for="album in albums.slice(0, 2)" :key="album.key">
               <button @click="showAlbum(album.key)">
                 <span class="cover">
-                  <AlbumThumbnail :memory="albumCover(album)" decorative />
+                  <AlbumThumbnail :memory="albumCover(album)" :position="album.key ? albumCover(album)?.albumCoverPosition : undefined" decorative />
                   <span v-if="albumCover(album)?.kind === 'video'" class="play-badge" aria-hidden="true"><Play /></span>
                 </span>
                 <strong>{{ album.title }}</strong>
@@ -749,7 +822,7 @@ onUnmounted(() => {
             <li v-for="album in albums.slice(2)" :key="album.key">
               <button @click="showAlbum(album.key)">
                 <span class="cover">
-                  <AlbumThumbnail :memory="albumCover(album)" decorative />
+                  <AlbumThumbnail :memory="albumCover(album)" :position="album.key ? albumCover(album)?.albumCoverPosition : undefined" decorative />
                   <span v-if="albumCover(album)?.kind === 'video'" class="play-badge" aria-hidden="true"><Play /></span>
                 </span>
                 <strong>{{ album.title }}</strong>

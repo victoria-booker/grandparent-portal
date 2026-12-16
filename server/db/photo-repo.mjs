@@ -29,9 +29,10 @@ export function createPhotoRepository(db, mediaDir) {
 
     listAlbumsWithCovers() {
       return db.prepare(`
-        SELECT a.id, a.name, COUNT(p.id) AS count, a.cover_photo_id,
-               cover.id AS cover_id, cover.thumb IS NOT NULL AS has_thumb
+        SELECT a.id, a.name, COUNT(p.id) AS count, a.cover_photo_id, a.cover_x, a.cover_y,
+               cover.id AS cover_id, cover.thumb IS NOT NULL AS has_thumb, uploaded.version AS uploaded_cover_version
         FROM albums a
+        LEFT JOIN album_cover_images uploaded ON uploaded.album_id = a.id
         LEFT JOIN photos p ON LOWER(TRIM(p.album)) = a.name_key
         LEFT JOIN photos cover ON cover.id = COALESCE((
           SELECT pinned.id FROM photos pinned
@@ -49,15 +50,54 @@ export function createPhotoRepository(db, mediaDir) {
       `).all();
     },
 
-    setAlbumCover(id, photoId) {
-      return db.prepare(`
-        UPDATE albums SET cover_photo_id = ?
+    setAlbumCover(id, photoId, x = 50, y = 50) {
+      const changed = db.prepare(`
+        UPDATE albums SET cover_photo_id = ?, cover_x = ?, cover_y = ?
         WHERE id = ? AND (? IS NULL OR EXISTS (
           SELECT 1 FROM photos p WHERE p.id = ?
             AND LOWER(TRIM(p.album)) = albums.name_key
             AND (p.kind = 'photo' OR p.thumb IS NOT NULL)
         ))
-      `).run(photoId, id, photoId, photoId).changes > 0;
+      `).run(photoId, x, y, id, photoId, photoId).changes > 0;
+      if (changed) db.prepare('DELETE FROM album_cover_images WHERE album_id = ?').run(id);
+      return changed;
+    },
+
+    setUploadedCoverPosition(id, x, y) {
+      return db.prepare(`
+        UPDATE albums SET cover_x = ?, cover_y = ?
+        WHERE id = ? AND EXISTS (SELECT 1 FROM album_cover_images WHERE album_id = ?)
+      `).run(x, y, id, id).changes > 0;
+    },
+
+    uploadAlbumCover(id, mime, bytes, x = 50, y = 50) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const uploaded = db.prepare(`
+        INSERT INTO album_cover_images (album_id, version, mime, bytes)
+        SELECT id, ?, ?, ? FROM albums WHERE id = ?
+        ON CONFLICT(album_id) DO UPDATE SET version = excluded.version, mime = excluded.mime, bytes = excluded.bytes
+        `).run(randomUUID(), mime, bytes, id).changes > 0;
+        if (uploaded) this.setUploadedCoverPosition(id, x, y);
+        db.exec('COMMIT');
+        return uploaded;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+
+    getUploadedCover(id) {
+      return db.prepare('SELECT mime, bytes FROM album_cover_images WHERE album_id = ?').get(id);
+    },
+
+    canViewAlbum(id, memberId) {
+      return Boolean(db.prepare(`
+        SELECT 1 FROM albums a
+        JOIN photos p ON LOWER(TRIM(p.album)) = a.name_key
+        JOIN photo_recipients pr ON pr.photo_id = p.id
+        WHERE a.id = ? AND pr.member_id = ? LIMIT 1
+      `).get(id, memberId));
     },
 
     renameAlbum(id, newName) {
@@ -103,9 +143,11 @@ export function createPhotoRepository(db, mediaDir) {
       return db.prepare(`
         SELECT p.id, p.caption, p.sender, p.orientation, p.created, p.album, p.location,
           p.kind, p.place_id, p.thumb IS NOT NULL AS has_thumb,
-          a.id IS NOT NULL AND (p.kind = 'photo' OR p.thumb IS NOT NULL) AS is_album_cover
+          a.cover_photo_id IS p.id AND (p.kind = 'photo' OR p.thumb IS NOT NULL) AS is_album_cover,
+          a.id AS album_id, a.cover_x, a.cover_y, uploaded.version AS uploaded_cover_version
         FROM photos p JOIN photo_recipients pr ON pr.photo_id = p.id
-        LEFT JOIN albums a ON a.cover_photo_id = p.id AND a.name_key = LOWER(TRIM(p.album))
+        LEFT JOIN albums a ON a.name_key = LOWER(TRIM(p.album))
+        LEFT JOIN album_cover_images uploaded ON uploaded.album_id = a.id
         WHERE pr.member_id = ? ORDER BY p.created DESC, p.rowid DESC
       `).all(memberId);
     },

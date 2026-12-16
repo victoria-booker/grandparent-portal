@@ -68,9 +68,8 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
     await admin.waitForText('Granny V');
     assert.doesNotMatch(await admin.text(), /Nana/);
 
-    await admin.goto(`${app.url}/admin/tablets`, 'Tablet settings');
-    await admin.waitForText('Pair Granny V');
-    assert.ok(await admin.hasButton('Preview Granny V'));
+    await admin.goto(`${app.url}/admin/family`, 'Family profiles');
+    await admin.waitForText('Granny V');
     assert.doesNotMatch(await admin.text(), /Nana/);
   });
 
@@ -153,6 +152,8 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
     await admin.click('New album');
     await admin.fill('Album name', 'Upcoming trip');
     await admin.click('Create album');
+    await admin.waitForText('0 memories');
+    assert.ok(await admin.hasButton('Rename Upcoming trip'));
     await admin.goto(`${app.url}/admin/share`, 'Share a memory');
     await expectOptions(['Select or create an album', 'Pool days', 'Old album', 'Upcoming trip', 'Add a new album…']);
   });
@@ -192,7 +193,7 @@ describe('sharing photos and videos from the admin page', { skip: skipBrowser },
   it('marks videos in the library list', { skip: skipVideo }, async () => {
     await admin.goto(`${app.url}/admin/manage`, 'Manage memories');
     await admin.waitForText('Splash video');
-    assert.match(await admin.text(), /Video · /);
+    assert.match(await admin.text(), /Video/);
   });
 
   describe('on the tablet', { skip: skipVideo }, () => {

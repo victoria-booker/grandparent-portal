@@ -70,7 +70,7 @@ describe('SessionRepository', () => {
     ctx.repo.create(hash, 'tablet', String(member.id));
     let tablets = ctx.repo.pairedTablets();
     assert.ok(tablets.find(t => t.id === member.id)?.paired);
-    ctx.repo.unpairTablet(member.id);
+    ctx.repo.unpairAllDevices(member.id);
     tablets = ctx.repo.pairedTablets();
     assert.ok(!tablets.find(t => t.id === member.id)?.paired);
   });

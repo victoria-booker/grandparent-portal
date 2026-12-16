@@ -1,4 +1,5 @@
 import { readObject } from '../read-json.mjs';
+import { placeTimezone } from '../family-time.mjs';
 
 const allowedTypes = new Set([
   'city', 'town', 'village', 'municipality', 'locality', 'hamlet', 'suburb',
@@ -23,6 +24,10 @@ function candidate(row) {
     lat: +lat.toFixed(3), lng: +lng.toFixed(3),
     zoom: type === 'country' ? 4 : countryOrRegion.has(type) ? 7 : 11,
   };
+}
+
+function withTimezone(place) {
+  return place && { ...place, timezone: placeTimezone(place) };
 }
 
 export function createTravelController(travelRepo, json, {
@@ -73,13 +78,19 @@ export function createTravelController(travelRepo, json, {
 
   return async (req, res, url, session) => {
     if (url.pathname === '/api/travel' && req.method === 'GET') {
-      return json(res, 200, { current: travelRepo.getCurrentPlace(), defaultPlace: travelRepo.getDefaultPlace(), tileUrl, tileAttribution });
+      return json(res, 200, { current: withTimezone(travelRepo.getCurrentPlace()), defaultPlace: withTimezone(travelRepo.getDefaultPlace()), tileUrl, tileAttribution });
     }
     if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
 
     const item = url.pathname.match(/^\/api\/admin\/travel\/memories\/([a-f0-9-]{36})$/);
     if (url.pathname === '/api/admin/travel/places' && req.method === 'GET') {
-      return json(res, 200, travelRepo.listPlaces());
+      return json(res, 200, travelRepo.listPlaces().map(withTimezone));
+    }
+    if (url.pathname === '/api/admin/travel/timezone' && req.method === 'GET') {
+      const lat = Number(url.searchParams.get('lat'));
+      const lng = Number(url.searchParams.get('lng'));
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return json(res, 400, { error: 'Invalid coordinates.' });
+      return json(res, 200, { timezone: placeTimezone({ lat, lng }) || null });
     }
     if (req.method !== 'POST' || req.headers['x-bookers-upload'] !== '1' ||
         !req.headers['content-type']?.startsWith('application/json')) {
@@ -95,11 +106,11 @@ export function createTravelController(travelRepo, json, {
         return json(res, 400, { error: 'Choose a place from the search results.' });
       }
       const alreadySaved = travelRepo.getPlace(input.id);
-      if (alreadySaved) return json(res, 200, alreadySaved);
+      if (alreadySaved) return json(res, 200, withTimezone(alreadySaved));
       const cached = travelRepo.getCachedSearch(normalizePlace(input.query), Date.now());
       const matched = cached?.find(place => place.id === input.id);
       if (!matched) return json(res, 400, { error: 'Search again to confirm this place.' });
-      return json(res, 200, travelRepo.savePlace(matched));
+      return json(res, 200, withTimezone(travelRepo.savePlace(matched)));
     }
 
     const settingDefault = url.pathname === '/api/admin/travel/default';
@@ -107,10 +118,14 @@ export function createTravelController(travelRepo, json, {
     const place = typeof input.placeId === 'string' ? travelRepo.getPlace(input.placeId) : null;
     if (input.placeId != null && !place) return json(res, 400, { error: 'Choose a saved place.' });
 
-    if (settingDefault) return json(res, 200, { defaultPlace: travelRepo.setDefaultPlace(place?.id ?? null) });
+    if (!item && place && !place.timezone) {
+      const timezone = placeTimezone(place);
+      if (timezone) travelRepo.setPlaceTimezone(place.id, timezone);
+    }
+    if (settingDefault) return json(res, 200, { defaultPlace: withTimezone(travelRepo.setDefaultPlace(place?.id ?? null)) });
     if (!item) {
       const current = travelRepo.setCurrentPlace(place?.id ?? null);
-      return json(res, 200, { current });
+      return json(res, 200, { current: withTimezone(current) });
     }
     const text = typeof input.location === 'string' ? input.location.trim().slice(0, 100) : '';
     const changed = travelRepo.updatePhotoLocation(item[1], place?.label ?? text, place?.id ?? null);

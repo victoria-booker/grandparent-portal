@@ -1,4 +1,4 @@
-import type { Memory } from './demo';
+import { texas as texasTimezone, thailand as thailandTimezone, type Memory } from './demo';
 
 export interface SavedPlace {
   id: string;
@@ -7,6 +7,7 @@ export interface SavedPlace {
   lat: number;
   lng: number;
   zoom: number;
+  timezone?: string;
 }
 
 export interface TravelSettings {
@@ -71,12 +72,14 @@ export function groupTravelMemories(memories: Memory[], current?: SavedPlace | n
   return [...destinations.values()];
 }
 
-export function currentTravelPlace(current: SavedPlace | null, beforeDeparture: boolean, defaultPlace?: SavedPlace | null): TravelPlace {
-  const legacyTexasRegion = beforeDeparture && current && normalized(current.name) === 'texas' &&
+export function currentTravelPlace(current: SavedPlace | null, timezone: string, defaultPlace?: SavedPlace | null): TravelPlace {
+  const legacyTexasRegion = timezone === texasTimezone && current && normalized(current.name) === 'texas' &&
     /^texas(?:, (?:united states|usa))?$/.test(normalized(current.label));
   if (current && !legacyTexasRegion) return fromSaved(current);
   if (defaultPlace) return fromSaved(defaultPlace);
-  return { ...(beforeDeparture ? dallas : huaHin), memories: [] };
+  if (timezone === texasTimezone) return { ...dallas, memories: [] };
+  if (timezone === thailandTimezone) return { ...huaHin, memories: [] };
+  return { key: '', title: 'Location not set', memories: [] };
 }
 
 export function shortPlaceLabel(place: SavedPlace) {

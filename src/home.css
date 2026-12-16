@@ -135,6 +135,16 @@ figcaption span { display: block; margin-top: .43em; color: var(--muted); }
 .night .location img { filter: brightness(.45) saturate(.8); }
 .location-info { display: grid; align-content: center; justify-items: start; gap: .51em; padding: calc(1.38 * var(--u)); }
 .location-info .clock { font-size: 2.4em; line-height: 1; }
+.location-countdown .location-info { gap: .48em; }
+.location-countdown .location-info a { font-weight: 650; }
+.location-clock { display: flex; align-items: center; gap: .4em; white-space: nowrap; }
+.location-clock svg { flex: none; width: 1.2em; height: 1.2em; }
+.location-current .location-info { gap: .5em; padding: 14px 16px; }
+.location-current-label { margin-bottom: 10px; }
+.location-current .location-clock { margin-bottom: 4px; }
+.location-current .location-clock .clock { font-size: 2em; padding-bottom: 8px; }
+.location-current .location-info > strong { font-size: 1.2em; }
+.location-current .location-info a { min-height: 44px; padding-top: 8px; }
 .muted { font-size: .91em; color: var(--muted); }
 .sun { color: #a76400; }
 .moon { color: var(--link); }
@@ -253,10 +263,13 @@ dialog button { border-radius: .5em; background: var(--action); color: white; pa
     grid-template-columns: minmax(0, 38fr) minmax(0, 62fr);
   }
   .location img { contain: size; min-height: 0; aspect-ratio: auto; border-radius: 0; }
-  .location-info { gap: .3em; padding: 10px 12px; }
-  .location-info .clock { font-size: 1.75em; }
-  .location-info > strong:not(.clock) { font-size: 1em; }
-  .location-info a, .album-heading a { min-height: 44px; }
+  .location-info { gap: .5em; padding: 14px 16px; }
+  .location-info .clock { font-size: 2em; padding-bottom: 8px; }
+  .location-countdown { min-height: 156px; }
+  .location-countdown .location-info { padding: 12px 14px; }
+  .location-countdown .location-info .clock { font-size: 2em; }
+  .location-info > strong:not(.clock) { font-size: 1.2em; }
+  .location-info a, .album-heading a { min-height: 44px; padding-top: 8px;}
 
   .album-heading { align-items: center; gap: 8px; }
   .album-heading h2 { font-size: 1.2rem; }

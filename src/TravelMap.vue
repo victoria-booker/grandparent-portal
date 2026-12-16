@@ -13,6 +13,7 @@ const props = defineProps<{
   selected?: TravelPlace;
   current: TravelPlace;
   settings?: TravelSettings;
+  focusKey?: string;
 }>();
 const emit = defineEmits<{
   select: [key: string];
@@ -109,7 +110,12 @@ onMounted(() => {
     maxBounds: [[-85.05112878, -180], [85.05112878, 180]],
     maxBoundsViscosity: 1,
   }).setView([20, 0], 2);
-  showFamilyOverview();
+  if (props.focusKey && props.selected?.key === props.focusKey) {
+    viewMode = 'explore';
+    focusPlace(props.selected);
+  } else {
+    showFamilyOverview();
+  }
   map.on('dragstart', () => { viewMode = 'explore'; });
   map.attributionControl?.setPrefix(false);
   markers = layerGroup().addTo(map);
@@ -139,7 +145,7 @@ onUnmounted(() => { resizeObserver?.disconnect(); map?.remove(); });
       <p v-if="unavailable" class="world-map-status" role="status">
         The map background couldn’t load. You can still browse the location list.
       </p>
-      <button type="button" class="travel-find" @click="findFamily"><MapPin /> Find us now</button>
+      <button v-if="current.point" type="button" class="travel-find" @click="findFamily"><MapPin /> Find us now</button>
     </section>
 
     <section class="travel-place" aria-labelledby="travel-place-title">

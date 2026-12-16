@@ -1,3 +1,4 @@
+import { placeTimezone } from './family-time.mjs';
 import { getDefaultPlace, setDefaultPlace } from './db/travel-repo.mjs';
 import { readObject } from './read-json.mjs';
 import { json } from './access.mjs';
@@ -101,10 +102,24 @@ export function travelRoutes({ geocoderUrl = defaultGeocoder, tileUrl = defaultT
     }
   }
 
+  let lastTzLookup = -Infinity;
+
   return async (db, req, res, url, session) => {
     if (url.pathname === '/api/travel' && req.method === 'GET') {
       return json(res, 200, { current: familyPlace(db), defaultPlace: getDefaultPlace(db), tileUrl, tileAttribution });
     }
+
+    if (url.pathname === '/api/admin/travel/timezone' && req.method === 'GET' && session.role === 'admin') {
+      const lat = Number(url.searchParams.get('lat'));
+      const lng = Number(url.searchParams.get('lng'));
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return json(res, 400, { error: 'Invalid coordinates.' });
+      const now = Date.now();
+      if (now - lastTzLookup < 500) return json(res, 429, { error: 'Wait a moment.' });
+      lastTzLookup = now;
+      const tz = placeTimezone({ lat, lng }) || null;
+      return json(res, 200, { timezone: tz });
+    }
+
     if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
     const item = url.pathname.match(/^\/api\/admin\/travel\/memories\/([a-f0-9-]{36})$/);
     if (url.pathname === '/api/admin/travel/places' && req.method === 'GET') {

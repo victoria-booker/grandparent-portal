@@ -78,12 +78,10 @@ describe('world travel map and saved places', { skip: !chromePath && 'Chrome not
     assert.deepEqual(queries, []);
     await admin.goto(`${app.url}/admin/manage`, 'Older Cape Town memory');
     await admin.click('Edit location for Older Cape Town memory');
-    await admin.click('Memory location');
     await admin.waitForText('No saved places yet.');
     await admin.fill('City or region', 'Cape Town');
     await admin.click('Search places');
     await admin.click('Cape Town, South Africa');
-    await admin.click('Save location');
     await waitFor(async () => (await feed(app, viewerC.cookie, 2))[0].place?.name === 'Cape Town', { message: 'confirmed legacy place' });
     assert.equal((await feed(app, viewerV.cookie, 1)).length, 0);
   });
@@ -168,10 +166,8 @@ describe('world travel map and saved places', { skip: !chromePath && 'Chrome not
   it('can save a memory label without putting a pin on the travel map', async () => {
     await admin.goto(`${app.url}/admin/manage`, 'Older Cape Town memory');
     await admin.click('Edit location for Older Cape Town memory');
-    await admin.click('Memory location');
     await admin.fill('City or region', 'Sunday lunch');
-    await admin.click('Use text only (no map pin)');
-    await admin.click('Save location');
+    await admin.click('Use text only');
     await waitFor(async () => {
       const item = (await feed(app, viewerC.cookie, 2)).find(memory => memory.id === oldId);
       return item?.location === 'Sunday lunch' && item.place === null;

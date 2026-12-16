@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue';
 import { mailboxRequest } from './mailboxApi';
 import AdminMediaPicker from './AdminMediaPicker.vue';
 import RecipientDropdown from './RecipientDropdown.vue';
+import { useAdminSuccess } from './useAdminSuccess';
 
 interface Member { id: number; name: string }
 const members = ref<Member[]>([]);
@@ -22,11 +23,11 @@ const attachments = ref<File[]>([]);
 
 function selectAttachments(files: File[]) {
   attachments.value = files;
-  sent.value = false;
+  clearSent();
   error.value = '';
 }
 const error = ref('');
-const sent = ref(false);
+const { message: sent, show: showSent, clear: clearSent } = useAdminSuccess();
 
 async function sendNote() {
   if (sending.value || !subject.value.trim() || (!message.value.trim() && !attachments.value.length)) return;
@@ -44,7 +45,7 @@ async function sendNote() {
   }
   sending.value = true;
   error.value = '';
-  sent.value = false;
+  clearSent();
   try {
     const form = new FormData();
     form.set('sender', asZ.value ? 'Z' : '');
@@ -57,7 +58,7 @@ async function sendNote() {
     subject.value = '';
     message.value = '';
     attachments.value = [];
-    sent.value = true;
+    showSent('Message sent.');
   } catch (failure) {
     error.value = failure instanceof Error ? failure.message : 'Could not send the message.';
   } finally {
@@ -73,11 +74,11 @@ async function sendNote() {
       <label class="as-z"><input v-model="asZ" type="checkbox" /> Send as Z</label>
       <label>
         Subject
-        <input v-model="subject" type="text" maxlength="80" required @input="sent = false" />
+        <input v-model="subject" type="text" maxlength="80" required @input="clearSent" />
       </label>
       <label>
         Your message
-        <textarea v-model="message" rows="5" maxlength="500" @input="sent = false" />
+        <textarea v-model="message" rows="5" maxlength="500" @input="clearSent" />
       </label>
       <AdminMediaPicker multiple :disabled="sending"
         accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,.mov"
@@ -88,7 +89,7 @@ async function sendNote() {
       </ul>
     </fieldset>
     <p v-if="error" class="admin-error" role="alert">{{ error }}</p>
-    <p v-if="sent" class="admin-status" role="status">Message sent.</p>
+    <p v-if="sent" class="admin-status" role="status">{{ sent }}</p>
     <button class="admin-primary" type="submit" :disabled="sending || !subject.trim() || (!message.trim() && !attachments.length)">
       {{ sending ? 'Sending…' : 'Send message' }}
     </button>

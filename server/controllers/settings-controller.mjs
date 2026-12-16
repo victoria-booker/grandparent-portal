@@ -12,15 +12,18 @@ export function createSettingsController(settingsRepo, json, { callNumber = '' }
         whatsapp: session.role === 'tablet' ? callNumber : '',
         displayName: bundle.displayName,
         theme: bundle.theme,
+        trip: bundle.trip,
       });
     }
 
     if (url.pathname === '/api/admin/settings' && req.method === 'GET') {
       if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+      settingsRepo.checkTripTransition();
       const family = settingsRepo.getFamilySettings();
       const members = settingsRepo.listMembers();
       const themes = settingsRepo.listThemes();
-      return json(res, 200, { ...family, members, themes });
+      const cover = settingsRepo.getTripCover();
+      return json(res, 200, { ...family, members, themes, destinationPlace: settingsRepo.getTripDestination(family), has_cover: Boolean(cover?.trip_cover) });
     }
 
     if (url.pathname === '/api/admin/settings' && req.method === 'POST') {
@@ -63,6 +66,36 @@ export function createSettingsController(settingsRepo, json, { callNumber = '' }
       if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
       const memberId = Number(url.pathname.split('/').pop());
       return settingsRepo.removeMember(memberId) ? json(res, 200, {}) : json(res, 404, { error: 'Member not found.' });
+    }
+
+    if (url.pathname === '/api/settings/trip-cover' && req.method === 'GET') {
+      const cover = settingsRepo.getTripCover();
+      if (!cover?.trip_cover) return json(res, 404, { error: 'No trip cover photo.' });
+      res.writeHead(200, { 'Content-Type': cover.trip_cover_mime || 'image/jpeg', 'Cache-Control': 'public, max-age=300' });
+      res.end(Buffer.from(cover.trip_cover));
+      return;
+    }
+
+    if (url.pathname === '/api/admin/trip-cover' && req.method === 'POST') {
+      if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+      const contentType = req.headers['content-type'] || '';
+      if (!contentType.startsWith('image/')) return json(res, 400, { error: 'Upload an image file.' });
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 5 * 1024 * 1024) return json(res, 413, { error: 'Image must be under 5 MB.' });
+        chunks.push(chunk);
+      }
+      const imageBytes = Buffer.concat(chunks);
+      settingsRepo.setTripCover(imageBytes, contentType.split(';')[0]);
+      return json(res, 200, { ok: true });
+    }
+
+    if (url.pathname === '/api/admin/trip-cover' && req.method === 'DELETE') {
+      if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+      settingsRepo.setTripCover(null, '');
+      return json(res, 200, { ok: true });
     }
 
     const frameMatch = url.pathname.match(/^\/api\/admin\/members\/(\d+)\/frame$/);

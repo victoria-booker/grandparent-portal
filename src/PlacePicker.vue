@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue';
-import { ChevronDown, MapPin, Search } from 'lucide-vue-next';
+import { ChevronDown, ChevronRight, MapPin, Search } from 'lucide-vue-next';
 import { shortPlaceLabel, type SavedPlace } from './travels';
 import { travelRequest } from './travelApi';
 
-const props = withDefaults(defineProps<{ label?: string; disabled?: boolean; requirePlace?: boolean; emptyLabel?: string }>(), {
+const props = withDefaults(defineProps<{ label?: string; disabled?: boolean; requirePlace?: boolean; emptyLabel?: string; hideTrigger?: boolean; commit?: (location: string, place: SavedPlace | null) => Promise<void> }>(), {
   label: 'Location (optional)', emptyLabel: 'Choose a location',
 });
 const query = defineModel<string>('query', { required: true });
@@ -45,6 +45,8 @@ function open() {
   void showPlaces(true);
 }
 
+defineExpose({ open });
+
 async function showPlaces(savedOnly = false) {
   if (disabled.value || (!savedOnly && search.value.trim().length < 2)) return;
   pending.value = true;
@@ -61,15 +63,14 @@ async function showPlaces(savedOnly = false) {
   }
 }
 
-async function choose(result: SavedPlace) {
+async function applySelection(resolve: () => Promise<{ location: string; saved: SavedPlace | null }>) {
   if (disabled.value) return;
   pending.value = true;
   error.value = '';
   try {
-    const saved = searched.value
-      ? await travelRequest<SavedPlace>('/api/admin/travel/places', { id: result.id, query: searched.value })
-      : result;
-    query.value = saved.label;
+    const { location, saved } = await resolve();
+    await props.commit?.(location, saved);
+    query.value = location;
     place.value = saved;
     dialog.value?.close();
   } catch (failure) {
@@ -79,23 +80,28 @@ async function choose(result: SavedPlace) {
   }
 }
 
+function choose(result: SavedPlace) {
+  return applySelection(async () => {
+    const saved = searched.value
+      ? await travelRequest<SavedPlace>('/api/admin/travel/places', { id: result.id, query: searched.value })
+      : result;
+    return { location: saved.label, saved };
+  });
+}
+
 function useLabel() {
-  query.value = search.value.trim();
-  place.value = null;
-  dialog.value?.close();
+  return applySelection(async () => ({ location: search.value.trim(), saved: null }));
 }
 
 function clear() {
-  query.value = '';
-  place.value = null;
-  dialog.value?.close();
+  return applySelection(async () => ({ location: '', saved: null }));
 }
 </script>
 
 <template>
   <div class="place-picker">
-    <span class="admin-dropdown-label">{{ label }}</span>
-    <button type="button" class="admin-dropdown-trigger place-trigger" :aria-label="label"
+    <span v-if="!hideTrigger" class="admin-dropdown-label">{{ label }}</span>
+    <button v-if="!hideTrigger" type="button" class="admin-dropdown-trigger place-trigger" :aria-label="label"
       :aria-description="place?.label || query || emptyLabel" aria-haspopup="dialog" :disabled="disabled" @click="open">
       <span><MapPin v-if="place" aria-hidden="true" />{{ place ? shortPlaceLabel(place) : query || emptyLabel }}</span>
       <ChevronDown aria-hidden="true" />
@@ -110,7 +116,7 @@ function clear() {
               :aria-describedby="savedPlaces.length ? `${titleId}-hint` : undefined"
               autofocus @input="filterSavedPlaces" @keydown.enter.stop.prevent="showPlaces()" />
           </label>
-          <button class="admin-secondary" type="button" aria-label="Search places" title="Search places"
+          <button class="admin-primary" type="button" aria-label="Search places" title="Search places"
             :disabled="disabled || search.trim().length < 2" @click="showPlaces()">
             <Search aria-hidden="true" />
           </button>
@@ -125,7 +131,12 @@ function clear() {
         <h3 v-if="!pending && visiblePlaces.length">{{ searched ? 'Search results' : search.trim() ? 'Saved places' : 'Recently saved' }}</h3>
         <ul v-if="!pending && visiblePlaces.length" class="place-results" :aria-label="searched ? 'Search results' : 'Saved places'">
           <li v-for="result in visiblePlaces" :key="result.id">
-            <button type="button" :disabled="disabled" :title="result.label" @click="choose(result)">{{ shortPlaceLabel(result) }}</button>
+            <button type="button" :disabled="disabled" :title="result.label"
+              :aria-current="place?.id === result.id ? 'true' : undefined" @click="choose(result)">
+              <MapPin aria-hidden="true" />
+              <span>{{ shortPlaceLabel(result) }}</span>
+              <ChevronRight aria-hidden="true" />
+            </button>
           </li>
         </ul>
         <p v-if="!pending && search.trim() && matchingPlaces.length > placeLimit" class="admin-subtle">
@@ -133,7 +144,7 @@ function clear() {
         </p>
         <div class="place-actions">
           <button v-if="!requirePlace" type="button" :disabled="disabled || !search.trim()" @click="useLabel">Use text only</button>
-          <button v-if="!requirePlace && query" type="button" :disabled="disabled" @click="clear">Clear location</button>
+          <button v-if="!requirePlace && query" type="button" class="place-clear" :disabled="disabled" @click="clear">Clear location</button>
           <button type="button" :disabled="pending" @click="dialog?.close()">Cancel</button>
         </div>
         <p class="place-credit"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></p>

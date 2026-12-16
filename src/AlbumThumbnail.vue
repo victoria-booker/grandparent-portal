@@ -4,7 +4,7 @@ import { photo, still } from './demo';
 import type { Memory } from './demo';
 import { videoPoster } from './videoPoster';
 
-const props = defineProps<{ memory?: Memory; decorative?: boolean }>();
+const props = defineProps<{ memory?: Memory; decorative?: boolean; position?: string }>();
 const element = ref<HTMLSpanElement>();
 const visible = ref(false);
 const poster = ref('');
@@ -40,7 +40,7 @@ onUnmounted(() => observer?.disconnect());
 <template>
   <span ref="element" class="album-thumbnail">
     <img v-if="stored || poster" :src="stored ? photo(stored) : poster"
-      :alt="decorative ? '' : memory?.alt ?? ''" loading="lazy" />
+      :style="{ objectPosition: position }" :alt="decorative ? '' : memory?.alt ?? ''" loading="lazy" />
   </span>
 </template>
 

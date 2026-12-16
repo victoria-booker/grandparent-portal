@@ -256,7 +256,7 @@ describe('managing memories', () => {
     assert.equal((await del(app, id, adminHeaders(tabV))).status, 403);
     assert.equal((await del(app, id, { cookie: admin })).status, 415, 'needs the upload header');
     assert.equal((await del(app, '00000000-0000-0000-0000-000000000000', adminHeaders(admin))).status, 404);
-    assert.equal((await get(app, `/api/admin/photos/${id}`, admin, { 'x-bookers-upload': '1' })).status, 405);
+    assert.equal((await get(app, `/api/admin/photos/${id}`, admin, { 'x-bookers-upload': '1' })).status, 200, 'GET returns the photo');
     assert.ok((await listAdmin(app, admin)).some(item => item.id === id), 'nothing was deleted by the refused attempts');
   });
 });

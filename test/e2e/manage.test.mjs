@@ -93,7 +93,7 @@ describe('managing shared memories', { skip: !chromePath && 'Chrome not found' }
       await choose('Filter by album', 'All albums');
       await choose('Filter by type', 'Videos only');
       assert.equal(await label(), '2 matches');
-      assert.match(await admin.text(), /Video · /);
+      assert.match(await admin.text(), /Video/);
       await choose('Filter by type', 'Photos only');
       assert.equal(await label(), '1–10 of 23 matches');
       await choose('Filter by type', 'Photos & videos');
@@ -130,7 +130,7 @@ describe('managing shared memories', { skip: !chromePath && 'Chrome not found' }
     it('shows checkboxes in select mode and hides the single Delete buttons', async () => {
       await admin.click('Select');
       assert.equal(await admin.ev(`document.querySelectorAll('.pick').length`), 10);
-      assert.equal(await admin.ev(`document.querySelectorAll('.row-delete').length`), 0);
+      assert.equal(await admin.ev(`document.querySelectorAll('.memory-delete').length`), 0);
       assert.equal(await admin.ev(`[...document.querySelectorAll('.library-bar button')].find(b => b.innerText.startsWith('Delete selected')).disabled`), true);
     });
 

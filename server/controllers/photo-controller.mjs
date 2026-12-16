@@ -1,4 +1,5 @@
 import { isJpeg, photoMime } from '../media-types.mjs';
+import { readObject } from '../read-json.mjs';
 
 const maxPhotoBytes = 12 * 1024 * 1024;
 const maxVideoBytes = 150 * 1024 * 1024;
@@ -6,6 +7,10 @@ const maxThumbBytes = 512 * 1024;
 
 function text(source, name, limit) {
   return String(source.get(name) ?? '').trim().slice(0, limit);
+}
+
+function coverCoordinate(value) {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100;
 }
 
 export function createPhotoController(photoRepo, travelRepo, settingsRepo, json) {
@@ -63,6 +68,14 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
     return photoRepo.setThumb(id, bytes) ? json(res, 200, {}) : json(res, 404, { error: 'Memory not found.' });
   }
 
+  function serveAlbumCover(res, albumId) {
+    const cover = photoRepo.getUploadedCover(albumId);
+    if (!cover) return json(res, 404, { error: 'Album cover unavailable.' });
+    res.writeHead(200, { 'Content-Type': cover.mime, 'Content-Length': cover.bytes.length,
+      'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(cover.bytes);
+  }
+
   return async (req, res, url, session) => {
     const memberId = session.role === 'tablet' ? Number(session.subject) : null;
 
@@ -72,11 +85,23 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
       if (memberId && id !== memberId) return json(res, 403, { error: 'This tablet cannot access that profile.' });
       if (!memberId && !settingsRepo.getMember(id)) return json(res, 400, { error: 'That family member does not exist.' });
       const rows = photoRepo.listForMember(id);
-      return json(res, 200, rows.map(({ has_thumb: hasThumb, place_id: placeId, is_album_cover: isAlbumCover, ...row }) => ({
+      return json(res, 200, rows.map(({ has_thumb: hasThumb, place_id: placeId, is_album_cover: isAlbumCover, album_id: albumId, uploaded_cover_version: coverVersion, cover_x: coverX, cover_y: coverY, ...row }) => ({
         ...row, isAlbumCover: Boolean(isAlbumCover), place: travelRepo.getPlace(placeId),
+        albumCoverPosition: coverVersion || isAlbumCover ? `${coverX}% ${coverY}%` : undefined,
+        albumCoverImage: coverVersion ? `/api/photos/album-covers/${albumId}?memberId=${id}&v=${coverVersion}` : undefined,
         image: `/api/photos/${row.id}?memberId=${id}`, alt: row.caption,
         thumb: hasThumb ? `/api/photos/${row.id}/thumb?memberId=${id}` : undefined,
       })));
+    }
+
+    const tabletCover = url.pathname.match(/^\/api\/photos\/album-covers\/(\d+)$/);
+    if (tabletCover && req.method === 'GET') {
+      const id = memberId ?? Number(url.searchParams.get('memberId'));
+      if (!id || (memberId && url.searchParams.has('memberId') && Number(url.searchParams.get('memberId')) !== memberId) ||
+          !photoRepo.canViewAlbum(Number(tabletCover[1]), id)) {
+        return json(res, 404, { error: 'Album cover unavailable.' });
+      }
+      return serveAlbumCover(res, Number(tabletCover[1]));
     }
 
     const thumbRoute = url.pathname.match(/^\/api\/photos\/([a-f0-9-]{36})\/thumb$/);
@@ -115,7 +140,6 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
       if (req.headers['x-bookers-upload'] !== '1' || !req.headers['content-type']?.startsWith('application/json')) {
         return json(res, 400, { error: 'Use the admin album form.' });
       }
-      const { readObject } = await import('../read-json.mjs');
       const input = await readObject(req);
       const name = typeof input?.name === 'string' ? input.name.trim() : '';
       if (!name || name.length > 100 || ['__new__', '__none__', 'special memories'].includes(name.toLowerCase())) {
@@ -125,23 +149,60 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
       return json(res, 200, album);
     }
 
+    const adminCover = url.pathname.match(/^\/api\/admin\/albums\/(\d+)\/cover$/);
+    if (adminCover) {
+      if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+      const albumId = Number(adminCover[1]);
+      if (req.method === 'GET') return serveAlbumCover(res, albumId);
+      if (req.method !== 'POST') return json(res, 405, { error: 'Method unavailable.' });
+      if (req.headers['x-bookers-upload'] !== '1') return json(res, 400, { error: 'Use the admin album form.' });
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        size += chunk.length;
+        if (size > maxPhotoBytes) {
+          req.resume();
+          return json(res, 413, { error: 'Choose a photo under 12 MB.' });
+        }
+        chunks.push(chunk);
+      }
+      const bytes = Buffer.concat(chunks);
+      const mime = photoMime(bytes);
+      if (!mime || mime !== req.headers['content-type']) {
+        return json(res, 415, { error: 'Choose a JPEG, PNG, or WebP photo.' });
+      }
+      const x = Number(url.searchParams.get('x') ?? 50);
+      const y = Number(url.searchParams.get('y') ?? 50);
+      if (!coverCoordinate(x) || !coverCoordinate(y)) return json(res, 400, { error: 'Choose a valid cover position.' });
+      return photoRepo.uploadAlbumCover(albumId, mime, bytes, x, y)
+        ? json(res, 200, {})
+        : json(res, 404, { error: 'Album not found.' });
+    }
+
     const albumAction = url.pathname.match(/^\/api\/admin\/albums\/(\d+)$/);
     if (albumAction) {
       if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
       const albumId = Number(albumAction[1]);
-      if (req.method === 'PUT') {
-        const { readObject } = await import('../read-json.mjs');
+      if (req.method === 'PUT' || req.method === 'POST') {
+        if ((req.method === 'POST' || !req.headers['content-type']?.startsWith('application/json')) &&
+            (req.headers['x-bookers-upload'] !== '1' || !req.headers['content-type']?.startsWith('application/json'))) {
+          return json(res, 400, { error: 'Use the admin album form.' });
+        }
         const input = await readObject(req);
-        if (input && Object.hasOwn(input, 'coverPhotoId')) {
-          if (req.headers['x-bookers-upload'] !== '1' || !req.headers['content-type']?.startsWith('application/json')) {
-            return json(res, 400, { error: 'Use the admin album form.' });
+        if (input && (Object.hasOwn(input, 'coverPhotoId') || Object.hasOwn(input, 'coverPosition'))) {
+          if (req.headers['x-bookers-upload'] !== '1') return json(res, 400, { error: 'Use the admin album form.' });
+          const { coverPhotoId, coverPosition } = input;
+          const { x, y } = coverPosition ?? { x: 50, y: 50 };
+          if (!coverCoordinate(x) || !coverCoordinate(y)) return json(res, 400, { error: 'Choose a valid cover position.' });
+          if (!Object.hasOwn(input, 'coverPhotoId')) {
+            return photoRepo.setUploadedCoverPosition(albumId, x, y)
+              ? json(res, 200, {}) : json(res, 404, { error: 'Uploaded cover unavailable.' });
           }
-          const { coverPhotoId } = input;
           if (coverPhotoId !== null && (typeof coverPhotoId !== 'string' || !/^[a-f0-9-]{36}$/.test(coverPhotoId))) {
             return json(res, 400, { error: 'Choose a valid album cover.' });
           }
           if (!photoRepo.getAlbum(albumId)) return json(res, 404, { error: 'Album not found.' });
-          return photoRepo.setAlbumCover(albumId, coverPhotoId)
+          return photoRepo.setAlbumCover(albumId, coverPhotoId, x, y)
             ? json(res, 200, {})
             : json(res, 400, { error: 'Choose a memory with an image from this album.' });
         }
@@ -186,7 +247,6 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
     }
     if (adminAlbum) {
       if (req.method !== 'POST') return json(res, 405, { error: 'Method unavailable.' });
-      const { readObject } = await import('../read-json.mjs');
       const input = await readObject(req);
       if (typeof input?.album !== 'string') return json(res, 400, { error: 'Check the album name and try again.' });
       return photoRepo.changeAlbum(adminAlbum[1], input.album)
@@ -210,7 +270,9 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
 
     // GET /api/admin/photos
     if (req.method === 'GET') {
-      return json(res, 200, photoRepo.listForAdmin());
+      return json(res, 200, photoRepo.listForAdmin().map(({ place_id: placeId, ...photo }) => ({
+        ...photo, place: travelRepo.getPlace(placeId),
+      })));
     }
 
     // POST /api/admin/photos (upload photo)

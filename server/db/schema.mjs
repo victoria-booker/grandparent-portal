@@ -28,6 +28,14 @@ export function openDatabase(path) {
   createTables(db);
   seedDefaults(db);
   runMigrations(db);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS album_cover_images (
+      album_id INTEGER PRIMARY KEY REFERENCES albums(id) ON DELETE CASCADE,
+      version TEXT NOT NULL,
+      mime TEXT NOT NULL,
+      bytes BLOB NOT NULL
+    );
+  `);
 
   return db;
 }
@@ -299,6 +307,34 @@ const migrations = [
     name: 'albums_add_cover_photo',
     run(db) {
       db.exec('ALTER TABLE albums ADD COLUMN cover_photo_id TEXT REFERENCES photos(id) ON DELETE SET NULL');
+    },
+  },
+  {
+    name: 'albums_add_cover_position',
+    run(db) {
+      db.exec('ALTER TABLE albums ADD COLUMN cover_x INTEGER NOT NULL DEFAULT 50 CHECK (cover_x BETWEEN 0 AND 100)');
+      db.exec('ALTER TABLE albums ADD COLUMN cover_y INTEGER NOT NULL DEFAULT 50 CHECK (cover_y BETWEEN 0 AND 100)');
+    },
+  },
+  {
+    name: 'family_settings_add_trip',
+    run(db) {
+      db.exec(`ALTER TABLE family_settings ADD COLUMN destination_name TEXT NOT NULL DEFAULT ''`);
+      db.exec(`ALTER TABLE family_settings ADD COLUMN destination_timezone TEXT NOT NULL DEFAULT ''`);
+      db.exec(`ALTER TABLE family_settings ADD COLUMN trip_cover BLOB`);
+      db.exec(`ALTER TABLE family_settings ADD COLUMN trip_cover_mime TEXT NOT NULL DEFAULT ''`);
+    },
+  },
+  {
+    name: 'travel_places_add_timezone',
+    run(db) {
+      db.exec("ALTER TABLE travel_places ADD COLUMN timezone TEXT NOT NULL DEFAULT ''");
+    },
+  },
+  {
+    name: 'family_settings_add_destination_place',
+    run(db) {
+      db.exec('ALTER TABLE family_settings ADD COLUMN destination_place_id TEXT REFERENCES travel_places(id) ON DELETE SET NULL');
     },
   },
 ];

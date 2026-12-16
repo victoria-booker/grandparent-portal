@@ -1,6 +1,6 @@
 export function getDefaultPlace(db) {
   return db.prepare(`
-    SELECT p.id, p.name, p.label, p.lat, p.lng, p.zoom
+    SELECT p.id, p.name, p.label, p.lat, p.lng, p.zoom, p.timezone
     FROM travel_default d JOIN travel_places p ON p.id = d.place_id
     WHERE d.id = 1
   `).get() ?? null;
@@ -18,17 +18,21 @@ export function createTravelRepository(db) {
     setDefaultPlace: placeId => setDefaultPlace(db, placeId),
 
     getPlace(id) {
-      return id ? db.prepare('SELECT id, name, label, lat, lng, zoom FROM travel_places WHERE id = ?').get(id) ?? null : null;
+      return id ? db.prepare('SELECT id, name, label, lat, lng, zoom, timezone FROM travel_places WHERE id = ?').get(id) ?? null : null;
     },
 
     listPlaces() {
-      return db.prepare('SELECT id, name, label, lat, lng, zoom FROM travel_places ORDER BY rowid DESC').all();
+      return db.prepare('SELECT id, name, label, lat, lng, zoom, timezone FROM travel_places ORDER BY rowid DESC').all();
     },
 
     savePlace(place) {
       db.prepare('INSERT OR IGNORE INTO travel_places (id, name, label, lat, lng, zoom) VALUES (?, ?, ?, ?, ?, ?)')
         .run(place.id, place.name, place.label, place.lat, place.lng, place.zoom);
       return this.getPlace(place.id);
+    },
+
+    setPlaceTimezone(id, timezone) {
+      db.prepare('UPDATE travel_places SET timezone = ? WHERE id = ?').run(timezone, id);
     },
 
     getCurrentPlace() {

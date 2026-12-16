@@ -6,6 +6,7 @@ defineProps<{
   accept: string;
   hint: string;
   title?: string;
+  label?: string;
   preview?: string;
   video?: boolean;
   multiple?: boolean;
@@ -28,10 +29,10 @@ function selectFiles(event: Event) {
     <Video v-else-if="video" aria-hidden="true" />
     <ImagePlus v-else aria-hidden="true" />
     <span class="upload-copy">
-      <strong>{{ title || 'Add photos or videos' }}</strong>
+      <strong>{{ title || label || 'Add photos or videos' }}</strong>
       <small :id="hintId">{{ hint }}</small>
     </span>
-    <input type="file" aria-label="Add photos or videos" :aria-describedby="hintId"
+    <input type="file" :aria-label="label || 'Add photos or videos'" :aria-describedby="hintId"
       :accept="accept" :multiple="multiple" :disabled="disabled" @change="selectFiles" />
   </label>
 </template>

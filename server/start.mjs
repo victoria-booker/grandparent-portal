@@ -133,14 +133,15 @@ async function handleApi(req, res) {
       await mailboxCtrl(req, res, url, session, join(mediaDir, 'mailbox'));
       return true;
     }
-    if (url.pathname === '/api/settings' || url.pathname.startsWith('/api/admin/settings') ||
+    if (url.pathname === '/api/settings' || url.pathname === '/api/settings/trip-cover' ||
+        url.pathname.startsWith('/api/admin/settings') || url.pathname.startsWith('/api/admin/trip-cover') ||
         url.pathname.startsWith('/api/admin/members')) {
       await settingsCtrl(req, res, url, session);
       return true;
     }
     if (url.pathname.startsWith('/api/photos') || url.pathname.startsWith('/api/admin/photos') ||
         url.pathname === '/api/admin/videos' ||
-        url.pathname === '/api/admin/albums' || url.pathname.match(/^\/api\/admin\/albums\/\d+$/)) {
+        url.pathname === '/api/admin/albums' || url.pathname.match(/^\/api\/admin\/albums\/\d+(?:\/cover)?$/)) {
       await photoCtrl(req, res, url, session);
       return true;
     }

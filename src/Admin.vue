@@ -1,18 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ArrowLeft, ArrowRight, FolderOpen, Images, Mail, MapPin, Phone, Tablet, UsersRound, Video } from 'lucide-vue-next';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { ArrowLeft, ArrowRight, Check, FolderOpen, Heart, Images, Mail, MapPin, Pencil, Phone, Tablet, Trash2, UserRound, UsersRound, Video, X } from 'lucide-vue-next';
 import { accessRequest } from './access';
 import { pagePath, sitePath } from './paths';
 import ComposeNote from './ComposeNote.vue';
+import AdminDatePicker from './AdminDatePicker.vue';
 import AdminDropdown from './AdminDropdown.vue';
 import AdminMediaPicker from './AdminMediaPicker.vue';
 import PlacePicker from './PlacePicker.vue';
 import RecipientDropdown from './RecipientDropdown.vue';
 import type { SavedPlace, TravelSettings } from './travels';
 import { currentTravelPlace, shortPlaceLabel } from './travels';
-import { departure } from './demo';
+import { texas } from './demo';
 import { travelRequest } from './travelApi';
 import { drawThumb, videoPoster } from './videoPoster';
+import { useAdminSuccess } from './useAdminSuccess';
 import './admin.css';
 
 const props = defineProps<{ account: string }>();
@@ -92,7 +94,8 @@ interface MemberPairing { id: number; name: string; paired: boolean; devices: Pa
 const paired = ref<MemberPairing[]>([]);
 const unpairing = ref(false);
 const familySaving = ref(false);
-const familyStatus = ref('');
+const { message: familyStatus, show: showFamilyStatus, clear: clearFamilyStatus } = useAdminSuccess();
+const familyError = ref('');
 const asZ = ref(false);
 const caption = ref('');
 const albumChoice = ref('');
@@ -119,16 +122,19 @@ async function createAlbum() {
       method: 'POST', headers: { 'X-Bookers-Upload': '1', 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: newAlbum.value.trim() }),
     });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'Could not create the album.');
-    const name: string = result.name ?? result;
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result?.name) throw new Error(result?.error || 'Could not create the album.');
+    const { id, name } = result as { id: number; name: string };
     if (!savedAlbums.value.includes(name)) savedAlbums.value.unshift(name);
     if (albumTarget === 'share') albumChoice.value = name;
     else if (albumTarget) await changeAlbum(albumTarget, name);
-    else {
+    else if (view.value === 'albums') {
+      showAlbumsNote(`Album ready: ${name}`);
+      await loadAlbumCards(id);
+    } else {
       clearFilters();
       albumFilter.value = name;
-      manageNote.value = `Album ready: ${name}`;
+      showManageNote(`Album ready: ${name}`);
     }
     albumDialog.value?.close();
   } catch (failure) {
@@ -137,14 +143,22 @@ async function createAlbum() {
     albumSaving.value = false;
   }
 }
-interface AlbumCard { id: number; name: string; count: number; cover_photo_id: string | null; cover_id: string | null; has_thumb: number }
+interface AlbumCard { id: number; name: string; count: number; cover_photo_id: string | null; cover_id: string | null; has_thumb: number; uploaded_cover_version: string | null; cover_x: number; cover_y: number }
 const albumCards = ref<AlbumCard[]>([]);
 const albumsLoading = ref(false);
 const albumsError = ref('');
-const albumsNote = ref('');
+const { message: albumsNote, show: showAlbumsNote, clear: clearAlbumsNote } = useAdminSuccess();
 const coverDialog = ref<HTMLDialogElement>();
 const coverAlbum = ref<AlbumCard>();
 const coverChoice = ref('');
+const coverX = ref(50);
+const coverY = ref(50);
+const coverPosition = computed(() => `${coverX.value}% ${coverY.value}%`);
+const coverMode = ref<'choose' | 'upload'>('choose');
+const uploadedCoverChoice = 'uploaded';
+const coverUpload = ref<File>();
+const coverUploadPreview = ref('');
+const selectedCoverUpload = computed(() => coverChoice.value === uploadedCoverChoice);
 const coverSaving = ref(false);
 const coverError = ref('');
 const coverOptions = computed(() => {
@@ -153,11 +167,142 @@ const coverOptions = computed(() => {
     (item.kind !== 'video' || item.has_thumb));
 });
 
+const coverPreview = computed(() => coverChoice.value
+  ? coverOptions.value.find(item => item.id === coverChoice.value)
+  : coverOptions.value[0]);
+
+function coverImage(item: Entry) {
+  return sitePath(`/api/admin/photos/${item.id}${item.has_thumb ? '/thumb' : ''}`);
+}
+
+function uploadedCoverImage(album: AlbumCard) {
+  return sitePath(`/api/admin/albums/${album.id}/cover?v=${album.uploaded_cover_version}`);
+}
+
+function clearCoverUpload() {
+  if (coverUploadPreview.value) URL.revokeObjectURL(coverUploadPreview.value);
+  coverUploadPreview.value = '';
+  coverUpload.value = undefined;
+}
+
+function centerCover() {
+  coverX.value = 50;
+  coverY.value = 50;
+}
+
+function selectCover(id: string) {
+  if (coverChoice.value !== id) centerCover();
+  coverChoice.value = id;
+}
+
+const coverPreviewSource = computed(() => {
+  if (selectedCoverUpload.value && coverAlbum.value) {
+    return coverUploadPreview.value || uploadedCoverImage(coverAlbum.value);
+  }
+  return coverPreview.value ? coverImage(coverPreview.value) : '';
+});
+const coverPreviewCaption = computed(() => selectedCoverUpload.value
+  ? coverUpload.value?.name || 'Uploaded cover'
+  : coverPreview.value?.caption);
+
+const coverDragging = ref(false);
+let coverDrag: {
+  pointer: number; startX: number; startY: number;
+  positionX: number; positionY: number; overflowX: number; overflowY: number;
+} | undefined;
+
+function coverOverflow(image: HTMLImageElement) {
+  if (!image.naturalWidth || !image.naturalHeight) return { x: 0, y: 0 };
+  const scale = Math.max(image.clientWidth / image.naturalWidth, image.clientHeight / image.naturalHeight);
+  return {
+    x: Math.max(0, image.naturalWidth * scale - image.clientWidth),
+    y: Math.max(0, image.naturalHeight * scale - image.clientHeight),
+  };
+}
+
+function startCoverDrag(event: PointerEvent) {
+  if (coverSaving.value || !event.isPrimary || event.button !== 0) return;
+  const image = event.currentTarget as HTMLImageElement;
+  const overflow = coverOverflow(image);
+  if (overflow.x < 1 && overflow.y < 1) return;
+  image.focus({ preventScroll: true });
+  image.setPointerCapture(event.pointerId);
+  coverDrag = {
+    pointer: event.pointerId, startX: event.clientX, startY: event.clientY,
+    positionX: coverX.value, positionY: coverY.value, overflowX: overflow.x, overflowY: overflow.y,
+  };
+  coverDragging.value = true;
+}
+
+function positionCover(x: number, y: number) {
+  const nextX = Math.round(Math.min(100, Math.max(0, x)));
+  const nextY = Math.round(Math.min(100, Math.max(0, y)));
+  if (nextX === coverX.value && nextY === coverY.value) return;
+  if (!coverChoice.value && coverPreview.value) coverChoice.value = coverPreview.value.id;
+  coverX.value = nextX;
+  coverY.value = nextY;
+}
+
+function moveCoverDrag(event: PointerEvent) {
+  if (!coverDrag || coverDrag.pointer !== event.pointerId || coverSaving.value) return;
+  const { startX, startY, positionX, positionY, overflowX, overflowY } = coverDrag;
+  positionCover(
+    positionX - (overflowX >= 1 ? (event.clientX - startX) * 100 / overflowX : 0),
+    positionY - (overflowY >= 1 ? (event.clientY - startY) * 100 / overflowY : 0),
+  );
+}
+
+function stopCoverDrag() {
+  coverDrag = undefined;
+  coverDragging.value = false;
+}
+
+function moveCoverWithKey(event: KeyboardEvent) {
+  if (coverSaving.value) return;
+  const directions: Record<string, [number, number]> = {
+    ArrowLeft: [5, 0], ArrowRight: [-5, 0], ArrowUp: [0, 5], ArrowDown: [0, -5],
+  };
+  const direction = directions[event.key];
+  if (!direction) return;
+  event.preventDefault();
+  const overflow = coverOverflow(event.currentTarget as HTMLImageElement);
+  positionCover(coverX.value + (overflow.x >= 1 ? direction[0] : 0),
+    coverY.value + (overflow.y >= 1 ? direction[1] : 0));
+}
+
+function chooseCoverUpload([file]: File[]) {
+  if (!file) return;
+  coverError.value = '';
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) ||
+      file.size === 0 || file.size > 12 * 1024 * 1024) {
+    coverError.value = 'Choose a JPEG, PNG, or WebP image up to 12 MB.';
+    return;
+  }
+  clearCoverUpload();
+  coverUpload.value = file;
+  coverUploadPreview.value = URL.createObjectURL(file);
+  coverChoice.value = uploadedCoverChoice;
+  centerCover();
+}
+
+onUnmounted(clearCoverUpload);
+
 function openAlbumCover(album: AlbumCard) {
   coverAlbum.value = album;
-  coverChoice.value = album.cover_photo_id ?? '';
+  clearCoverUpload();
+  coverChoice.value = album.uploaded_cover_version ? uploadedCoverChoice : album.cover_photo_id ?? '';
+  coverX.value = album.cover_x ?? 50;
+  coverY.value = album.cover_y ?? 50;
+  coverMode.value = album.uploaded_cover_version || !coverOptions.value.length ? 'upload' : 'choose';
   coverError.value = '';
   coverDialog.value?.showModal();
+}
+
+function resetAlbumCover() {
+  clearCoverUpload();
+  coverChoice.value = '';
+  centerCover();
+  coverError.value = '';
 }
 
 async function saveAlbumCover() {
@@ -165,12 +310,22 @@ async function saveAlbumCover() {
   coverSaving.value = true;
   coverError.value = '';
   try {
-    const response = await fetch(sitePath(`/api/admin/albums/${coverAlbum.value.id}`), {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'X-Bookers-Upload': '1' },
-      body: JSON.stringify({ coverPhotoId: coverChoice.value || null }),
+    const path = `/api/admin/albums/${coverAlbum.value.id}`;
+    const file = selectedCoverUpload.value ? coverUpload.value : undefined;
+    const position = { x: coverX.value, y: coverY.value };
+    const settings = selectedCoverUpload.value
+      ? { coverPosition: position }
+      : { coverPhotoId: coverChoice.value || null, coverPosition: position };
+    const response = await fetch(sitePath(file ? `${path}/cover?x=${position.x}&y=${position.y}` : path), {
+      method: 'POST',
+      headers: { 'Content-Type': file?.type ?? 'application/json', 'X-Bookers-Upload': '1' },
+      body: file ?? JSON.stringify(settings),
     });
-    if (!response.ok) throw new Error((await response.json()).error || 'Could not save the album cover.');
+    if (!response.headers.get('content-type')?.includes('application/json')) {
+      throw new Error('The server returned an unexpected response. Refresh the portal and try again.');
+    }
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result) throw new Error(result?.error || 'Could not save the album cover.');
     coverDialog.value?.close();
     await loadAlbumCards();
   } catch (failure) {
@@ -181,24 +336,25 @@ async function saveAlbumCover() {
 }
 
 const renamingAlbumId = ref<number | null>(null);
-const renamingAlbumName = ref('');
 const renameValue = ref('');
-const renameDialog = ref<HTMLDialogElement>();
+const renameInput = ref<HTMLInputElement>();
 const renameSaving = ref(false);
 const renameError = ref('');
 const deleteDialog = ref<HTMLDialogElement>();
 const deletingAlbumId = ref<number | null>(null);
 const deletingAlbumName = ref('');
-const deleteWithPhotos = ref(false);
+const keepAlbumPhotos = ref(true);
 const deleteSaving = ref(false);
 
-async function loadAlbumCards() {
+async function loadAlbumCards(firstAlbumId?: number) {
   albumsLoading.value = true;
   albumsError.value = '';
   try {
     const response = await fetch(sitePath('/api/admin/albums?detail=covers'));
     if (!response.ok) throw new Error();
-    albumCards.value = await response.json();
+    const albums: AlbumCard[] = await response.json();
+    const firstAlbum = albums.find(album => album.id === firstAlbumId);
+    albumCards.value = firstAlbum ? [firstAlbum, ...albums.filter(album => album !== firstAlbum)] : albums;
   } catch {
     albumsError.value = 'Could not load albums.';
   } finally {
@@ -206,29 +362,40 @@ async function loadAlbumCards() {
   }
 }
 
-function openRenameAlbum(album: AlbumCard) {
+async function openRenameAlbum(album: AlbumCard) {
+  if (renameSaving.value) return;
   renamingAlbumId.value = album.id;
-  renamingAlbumName.value = album.name;
   renameValue.value = album.name;
   renameError.value = '';
-  renameDialog.value?.showModal();
+  await nextTick();
+  renameInput.value?.focus();
+  renameInput.value?.select();
 }
 
-async function renameAlbum() {
-  if (renameSaving.value || !renamingAlbumId.value || !renameValue.value.trim()) return;
+function cancelRenameAlbum() {
+  if (!renameSaving.value) renamingAlbumId.value = null;
+}
+
+async function renameAlbum(album: AlbumCard) {
+  const name = renameValue.value.trim();
+  if (renameSaving.value || renamingAlbumId.value !== album.id || !name) return;
+  if (name === album.name) {
+    cancelRenameAlbum();
+    return;
+  }
   renameSaving.value = true;
   renameError.value = '';
   try {
-    const response = await fetch(sitePath(`/api/admin/albums/${renamingAlbumId.value}`), {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: renameValue.value.trim() }),
+    const response = await fetch(sitePath(`/api/admin/albums/${album.id}`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bookers-Upload': '1' },
+      body: JSON.stringify({ name }),
     });
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || 'Could not rename album.');
-    }
-    renameDialog.value?.close();
-    albumsNote.value = `Renamed to "${renameValue.value.trim()}".`;
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result) throw new Error(result?.error || 'Could not rename album. Try again.');
+    album.name = result.name;
+    renamingAlbumId.value = null;
+    showAlbumsNote(`Renamed to "${result.name}".`);
     await Promise.all([loadAlbumCards(), loadLibrary()]);
     savedAlbums.value = albumCards.value.map(a => a.name);
   } catch (failure) {
@@ -241,25 +408,27 @@ async function renameAlbum() {
 function openDeleteAlbum(album: AlbumCard) {
   deletingAlbumId.value = album.id;
   deletingAlbumName.value = album.name;
-  deleteWithPhotos.value = false;
+  keepAlbumPhotos.value = true;
   deleteDialog.value?.showModal();
 }
 
 async function confirmDeleteAlbum() {
   if (deleteSaving.value || !deletingAlbumId.value) return;
   deleteSaving.value = true;
+  clearAlbumsNote();
+  albumsError.value = '';
   try {
-    const params = deleteWithPhotos.value ? '?deletePhotos=1' : '';
+    const params = keepAlbumPhotos.value ? '' : '?deletePhotos=1';
     const response = await fetch(sitePath(`/api/admin/albums/${deletingAlbumId.value}${params}`), { method: 'DELETE' });
     if (!response.ok) throw new Error();
     deleteDialog.value?.close();
-    albumsNote.value = deleteWithPhotos.value
+    showAlbumsNote(!keepAlbumPhotos.value
       ? `Deleted "${deletingAlbumName.value}" and all its photos.`
-      : `Removed "${deletingAlbumName.value}" album. Photos moved to uncategorized.`;
+      : `Removed "${deletingAlbumName.value}" album. Photos moved to uncategorized.`);
     await Promise.all([loadAlbumCards(), loadLibrary()]);
     savedAlbums.value = albumCards.value.map(a => a.name);
   } catch {
-    albumsNote.value = 'Could not delete the album. Try again.';
+    albumsError.value = 'Could not delete the album. Try again.';
   } finally {
     deleteSaving.value = false;
   }
@@ -273,18 +442,18 @@ const place = ref('');
 const uploadPlace = ref<SavedPlace | null>(null);
 const uploadPlaceBusy = ref(false);
 const currentPlaceBusy = ref(false);
-const editPlaceBusy = ref(false);
 const currentPlaceQuery = ref('');
 const currentPlace = ref<SavedPlace | null>(null);
-const currentPlaceStatus = ref('');
+const { message: currentPlaceStatus, show: showCurrentPlaceStatus, clear: clearCurrentPlaceStatus } = useAdminSuccess();
+const currentPlaceError = ref('');
 const currentPlaceSaving = ref(false);
 const defaultPlace = ref<SavedPlace | null>(null);
-const defaultLocationLabel = computed(() => currentTravelPlace(null, Date.now() < departure, defaultPlace.value).title);
-const editingLocation = ref<string>();
+const familyTimezone = ref(texas);
+const defaultLocationLabel = computed(() => currentTravelPlace(null, familyTimezone.value, defaultPlace.value).title);
+const memoryPlacePicker = ref<InstanceType<typeof PlacePicker>>();
+let editingMemory: Entry | undefined;
 const editLocationQuery = ref('');
 const editLocationPlace = ref<SavedPlace | null>(null);
-const editLocationSaving = ref(false);
-const editLocationError = ref('');
 
 async function loadCurrentPlace() {
   try {
@@ -293,22 +462,24 @@ async function loadCurrentPlace() {
     currentPlaceQuery.value = settings.current?.label ?? '';
     defaultPlace.value = settings.defaultPlace ?? null;
   } catch {
-    currentPlaceStatus.value = 'Could not load the family location.';
+    currentPlaceError.value = 'Could not load the family location.';
   }
 }
 
 async function saveCurrentPlace(clear = false) {
   if (currentPlaceSaving.value || currentPlaceBusy.value || (!clear && !currentPlace.value)) return;
   currentPlaceSaving.value = true;
+  clearCurrentPlaceStatus();
+  currentPlaceError.value = '';
   try {
     const result = await travelRequest<Pick<TravelSettings, 'current'>>('/api/admin/travel/current', {
       placeId: clear ? null : currentPlace.value?.id,
     });
     currentPlace.value = result.current;
     currentPlaceQuery.value = result.current?.label ?? '';
-    currentPlaceStatus.value = clear ? 'Using the default family location.' : 'Family location updated.';
+    showCurrentPlaceStatus(clear ? 'Using the default family location.' : 'Family location updated.');
   } catch (failure) {
-    currentPlaceStatus.value = (failure as Error).message;
+    currentPlaceError.value = (failure as Error).message;
   } finally {
     currentPlaceSaving.value = false;
   }
@@ -317,43 +488,37 @@ async function saveCurrentPlace(clear = false) {
 async function saveDefaultPlace() {
   if (currentPlaceSaving.value || currentPlaceBusy.value || !currentPlace.value) return;
   currentPlaceSaving.value = true;
-  currentPlaceStatus.value = '';
+  clearCurrentPlaceStatus();
+  currentPlaceError.value = '';
   try {
     const result = await travelRequest<Pick<TravelSettings, 'defaultPlace'>>('/api/admin/travel/default', {
       placeId: currentPlace.value.id,
     });
     defaultPlace.value = result.defaultPlace ?? null;
-    currentPlaceStatus.value = 'Default location updated.';
+    showCurrentPlaceStatus('Default location updated.');
   } catch (failure) {
-    currentPlaceStatus.value = (failure as Error).message;
+    currentPlaceError.value = (failure as Error).message;
   } finally {
     currentPlaceSaving.value = false;
   }
 }
 
 function editPlace(item: Entry) {
-  editingLocation.value = item.id;
+  editingMemory = item;
   editLocationQuery.value = item.location;
   editLocationPlace.value = item.place ?? null;
-  editLocationError.value = '';
+  memoryPlacePicker.value?.open();
 }
 
-async function saveMemoryPlace(item: Entry) {
-  if (editLocationSaving.value || editPlaceBusy.value) return;
-  editLocationSaving.value = true;
-  editLocationError.value = '';
-  try {
-    const result = await travelRequest<Pick<Entry, 'location' | 'place'>>(`/api/admin/travel/memories/${item.id}`, {
-      location: editLocationQuery.value, placeId: editLocationPlace.value?.id ?? null,
-    });
-    item.location = result.location;
-    item.place = result.place;
-    editingLocation.value = undefined;
-  } catch (failure) {
-    editLocationError.value = (failure as Error).message;
-  } finally {
-    editLocationSaving.value = false;
-  }
+async function saveMemoryPlace(location: string, place: SavedPlace | null) {
+  const item = editingMemory;
+  if (!item) return;
+  const result = await travelRequest<Pick<Entry, 'location' | 'place'>>(`/api/admin/travel/memories/${item.id}`, {
+    location, placeId: place?.id ?? null,
+  });
+  item.location = result.location;
+  item.place = result.place;
+  showManageNote(result.location ? 'Memory location updated.' : 'Memory location cleared.');
 }
 const selected = ref<File>();
 const selectedThumb = ref<Blob>();
@@ -389,7 +554,7 @@ const filterKinds = [
   { value: 'video', label: 'Videos only' },
 ];
 const orientation = ref('landscape');
-const status = ref('');
+const { message: status, show: showStatus, clear: clearStatus } = useAdminSuccess();
 const error = ref('');
 const libraryError = ref('');
 const saving = ref(false);
@@ -460,7 +625,58 @@ async function renameDevice(device: PairedDevice, newLabel: string) {
   renamingDevice.value = '';
 }
 
-interface FamilyResponse { members: Member[]; themes?: Theme[] }
+interface FamilyResponse { members: Member[]; themes?: Theme[]; timezone?: string; departure_date?: string; destination_name?: string; destination_timezone?: string; destinationPlace?: SavedPlace | null; has_cover?: boolean }
+
+const tripDepartureDate = ref('');
+const tripDestinationName = ref('');
+const tripDestinationTimezone = ref('');
+const tripCoverUploading = ref(false);
+const tripCoverDeleting = ref(false);
+const tripHasCover = ref(false);
+const hasSavedTrip = ref(false);
+const tripDestQuery = ref('');
+const tripDestPlace = ref<SavedPlace | null>(null);
+const tripDestBusy = ref(false);
+const tripDestPicker = ref<InstanceType<typeof PlacePicker>>();
+
+async function saveTripDestination(location: string, place: SavedPlace | null) {
+  tripDestinationName.value = location;
+  tripDestinationTimezone.value = place?.timezone ?? '';
+  await saveTripIfReady(place);
+}
+
+async function saveTripIfReady(place = tripDestPlace.value) {
+  if (!tripDestinationName.value || !tripDepartureDate.value) return;
+  const payload: Record<string, string> = {
+    destinationName: tripDestinationName.value,
+    departureDate: tripDepartureDate.value,
+    destinationTimezone: tripDestinationTimezone.value,
+    ...(place ? { destinationPlaceId: place.id } : {}),
+  };
+  await saveFamily(payload, 'Upcoming trip saved.');
+}
+
+async function handleTripCoverFiles(files: File[]) {
+  const file = files[0];
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) { familyError.value = 'Cover photo must be under 5 MB.'; return; }
+  tripCoverUploading.value = true;
+  familyError.value = '';
+  try {
+    const response = await fetch(sitePath('/api/admin/trip-cover'), {
+      method: 'POST',
+      headers: { 'Content-Type': file.type, 'X-Bookers-Upload': '1' },
+      body: file,
+    });
+    if (!response.ok) { const d = await response.json().catch(() => ({})); throw new Error(d.error || 'Upload failed.'); }
+    tripHasCover.value = true;
+    showFamilyStatus('Trip cover photo updated.');
+  } catch (err) {
+    familyError.value = err instanceof Error ? err.message : 'Upload failed.';
+  } finally {
+    tripCoverUploading.value = false;
+  }
+}
 
 function applyFamily(data: FamilyResponse) {
   if (data.members) {
@@ -468,6 +684,41 @@ function applyFamily(data: FamilyResponse) {
     if (!recipients.value.length) recipients.value = data.members.map(m => m.id);
   }
   if (data.themes) themes.value = data.themes;
+  if (data.timezone) familyTimezone.value = data.timezone;
+  if (data.departure_date !== undefined) tripDepartureDate.value = data.departure_date;
+  if (data.destination_name !== undefined) {
+    tripDestinationName.value = data.destination_name;
+    if (!tripDestQuery.value) tripDestQuery.value = data.destination_name;
+  }
+  if (data.destinationPlace !== undefined) tripDestPlace.value = data.destinationPlace;
+  if (data.destination_timezone !== undefined) tripDestinationTimezone.value = data.destination_timezone;
+  if (data.has_cover !== undefined) tripHasCover.value = data.has_cover;
+  hasSavedTrip.value = Boolean(data.departure_date || data.destination_name);
+}
+
+async function deleteTripCover() {
+  tripCoverDeleting.value = true;
+  familyError.value = '';
+  try {
+    await fetch(sitePath('/api/admin/trip-cover'), { method: 'DELETE', headers: { 'X-Bookers-Upload': '1' } });
+    tripHasCover.value = false;
+    showFamilyStatus('Trip cover photo removed.');
+  } catch { familyError.value = 'Could not remove cover photo.'; }
+  finally { tripCoverDeleting.value = false; }
+}
+
+async function cancelTrip() {
+  familyError.value = '';
+  try {
+    const saved = await saveFamily({ departureDate: '', destinationName: '', destinationTimezone: '', destinationPlaceId: '' }, 'Upcoming trip cancelled.');
+    if (!saved) return;
+    tripDepartureDate.value = '';
+    tripDestinationName.value = '';
+    tripDestinationTimezone.value = '';
+    tripDestQuery.value = '';
+    tripDestPlace.value = null;
+    hasSavedTrip.value = false;
+  } catch { familyError.value = 'Could not cancel trip.'; }
 }
 
 function memberThemeColor(m: Member) {
@@ -548,10 +799,11 @@ async function loadFamily() {
   } catch { /* silent — settings just won't prefill */ }
 }
 
-async function saveFamily(payload: Record<string, string>) {
-  if (familySaving.value) return;
+async function saveFamily(payload: Record<string, string>, success = 'Saved.') {
+  if (familySaving.value) return false;
   familySaving.value = true;
-  familyStatus.value = '';
+  clearFamilyStatus();
+  familyError.value = '';
   try {
     const response = await fetch(sitePath('/api/admin/settings'), {
       method: 'POST',
@@ -563,9 +815,11 @@ async function saveFamily(payload: Record<string, string>) {
       throw new Error(data.error || 'Could not save.');
     }
     applyFamily(await response.json());
-    familyStatus.value = 'Saved.';
+    showFamilyStatus(success);
+    return true;
   } catch (failure) {
-    familyStatus.value = failure instanceof Error ? failure.message : 'Could not save.';
+    familyError.value = failure instanceof Error ? failure.message : 'Could not save.';
+    return false;
   } finally {
     familySaving.value = false;
   }
@@ -615,7 +869,7 @@ async function uploadThumb(id: string, thumb: Blob) {
 }
 
 const manageError = ref('');
-const manageNote = ref('');
+const { message: manageNote, show: showManageNote, clear: clearManageNote } = useAdminSuccess();
 const NO_ALBUM_FILTER = '__none__';
 const pageSize = 10;
 const search = ref('');
@@ -676,7 +930,7 @@ async function deleteMemories(targets: Entry[]) {
   if (!window.confirm(`Delete ${what}? It will disappear from the tablets for good, and this can't be undone.`)) return;
   deleting.value = true;
   manageError.value = '';
-  manageNote.value = '';
+  clearManageNote();
   let failed = 0;
   for (const item of targets) {
     try {
@@ -689,7 +943,7 @@ async function deleteMemories(targets: Entry[]) {
   await loadLibrary();
   selection.value = selection.value.filter(id => items.value.some(item => item.id === id));
   const removed = targets.length - failed;
-  if (removed) manageNote.value = `Deleted ${removed} ${removed === 1 ? 'memory' : 'memories'}.`;
+  if (removed) showManageNote(`Deleted ${removed} ${removed === 1 ? 'memory' : 'memories'}.`);
   if (failed) manageError.value = `Could not delete ${failed} of ${targets.length}. Try again.`;
   deleting.value = false;
 }
@@ -808,7 +1062,7 @@ async function choosePhoto([file]: File[]) {
 async function publish() {
   if (saving.value || checkingPhoto.value || uploadPlaceBusy.value) return;
   error.value = '';
-  status.value = '';
+  clearStatus();
   if (!selected.value || !recipients.value.length) {
     error.value = 'Choose a photo and at least one recipient.';
     return;
@@ -850,7 +1104,7 @@ async function publish() {
       // A missing poster only means the tablet shows a plain tile, so don't fail the share over it.
       await uploadThumb((await response.json()).id, selectedThumb.value).catch(() => undefined);
     }
-    status.value = `Memory shared with ${audience}.`;
+    showStatus(`Memory shared with ${audience}.`);
     selected.value = undefined;
     selectedThumb.value = undefined;
     caption.value = '';
@@ -918,7 +1172,7 @@ async function publish() {
           <ArrowRight class="family-chevron" aria-hidden="true" />
         </button>
         <button class="family-card" type="button" @click="navigate('albums')">
-          <span class="family-dot content-card-icon"><FolderOpen aria-hidden="true" /></span>
+          <span class="family-dot content-card-icon content-card-icon-gold"><FolderOpen aria-hidden="true" /></span>
           <span class="family-card-info">
             <strong>Manage albums</strong>
             <small>Create and organize albums.</small>
@@ -926,7 +1180,7 @@ async function publish() {
           <ArrowRight class="family-chevron" aria-hidden="true" />
         </button>
         <button class="family-card" type="button" @click="navigate('location')">
-          <span class="family-dot content-card-icon"><MapPin aria-hidden="true" /></span>
+          <span class="family-dot content-card-icon content-card-icon-burgundy"><MapPin aria-hidden="true" /></span>
           <span class="family-card-info">
             <strong>Update location</strong>
             <small>Set where the family appears on the travel map.</small>
@@ -954,7 +1208,7 @@ async function publish() {
           :options="memoryAlbums" :disabled="saving"
           @update:model-value="value => value === NEW_ALBUM ? openAlbumDialog('share') : albumChoice = value" />
         <PlacePicker v-model:query="place" v-model:place="uploadPlace" v-model:busy="uploadPlaceBusy" :disabled="saving" />
-        <p>Posting as <strong>{{ account }}</strong></p>
+        <p>Posting as <strong>{{ asZ ? 'Z' : account }}</strong></p>
         <label class="as-z"><input v-model="asZ" type="checkbox" :disabled="saving" /> Send as Z instead</label>
         <p v-if="error" class="admin-error" role="alert">{{ error }}</p>
         <button class="admin-primary" :disabled="saving || checkingPhoto || uploadPlaceBusy">
@@ -979,9 +1233,11 @@ async function publish() {
           <h1>Manage memories</h1>
           <p class="admin-subtitle">Search, organize and delete shared photos and videos.</p>
         </div>
-        <button class="admin-secondary" type="button" @click="navigate('share')">Add memory</button>
+        <button class="admin-primary" type="button" @click="navigate('share')">Add memory</button>
       </div>
       <p v-if="manageNote" class="admin-status" role="status">{{ manageNote }}</p>
+      <PlacePicker ref="memoryPlacePicker" v-model:query="editLocationQuery" v-model:place="editLocationPlace"
+        hide-trigger label="Memory location" :commit="saveMemoryPlace" />
       <section class="published">
         <p v-if="libraryError" class="admin-error" role="alert">{{ libraryError }}</p>
         <p v-else-if="!items.length && !savedAlbums.length" class="admin-subtle">Your shared photos and videos will appear here.</p>
@@ -1010,33 +1266,32 @@ async function publish() {
           </p>
           <ul v-else class="memory-list">
             <li v-for="item in visible" :key="item.id" :class="{ chosen: selection.includes(item.id) }">
-              <input v-if="managing" type="checkbox" class="pick" :aria-label="`Select ${item.caption}`"
-                :checked="selection.includes(item.id)" @change="toggleSelected(item.id)" />
-              <img v-if="item.has_thumb || item.kind === 'photo'" class="memory-preview" alt="" loading="lazy"
-                :src="sitePath(item.has_thumb ? `/api/admin/photos/${item.id}/thumb` : `/api/admin/photos/${item.id}`)" />
-              <span v-else class="video-tile"><Video /></span>
+              <div class="memory-media">
+                <img v-if="item.has_thumb || item.kind === 'photo'" class="memory-preview" alt="" loading="lazy"
+                  :src="sitePath(item.has_thumb ? `/api/admin/photos/${item.id}/thumb` : `/api/admin/photos/${item.id}`)" />
+                <span v-if="item.kind === 'video'" class="memory-video-badge"><Video aria-hidden="true" /> Video</span>
+                <label v-if="managing" class="memory-select">
+                  <input type="checkbox" class="pick" :aria-label="`Select ${item.caption}`"
+                    :checked="selection.includes(item.id)" @change="toggleSelected(item.id)" />
+                </label>
+              </div>
               <div class="memory-details">
                 <strong>{{ item.caption }}</strong>
-                <p>{{ item.kind === 'video' ? 'Video · ' : '' }}{{ item.sender }} · {{ item.recipients.length === members.length ? 'Everyone' : item.recipients.map(r => r.name).join(', ') }}</p>
-                <div class="album-picker">
-                  <span>Album</span>
+                <p>{{ item.sender }} · {{ !item.recipients.length ? 'Admin only' : item.recipients.length === members.length ? 'Everyone' : item.recipients.map(r => r.name).join(', ') }}</p>
+                <div v-if="!managing" class="album-picker">
                   <AdminDropdown :label="`Album for ${item.caption}`" :model-value="currentAlbum(item)"
                     :options="managedAlbums" @update:model-value="changeAlbum(item, $event)" />
                 </div>
                 <div v-if="!managing" class="memory-actions">
-                  <button v-if="editingLocation !== item.id" type="button" class="text-button"
+                  <button type="button" class="text-button memory-location"
                     :aria-label="`Edit location for ${item.caption}`" @click="editPlace(item)">
-                    {{ item.location ? 'Edit location' : 'Add location' }}
+                    <MapPin aria-hidden="true" />
+                    <span>{{ item.place ? shortPlaceLabel(item.place) : item.location || 'Add location' }}</span>
                   </button>
-                  <button type="button" class="text-button danger" :disabled="deleting" :aria-label="`Delete ${item.caption}`"
-                    @click="deleteMemories([item])">Delete</button>
-                </div>
-                <div v-if="!managing && editingLocation === item.id" class="memory-place-edit">
-                  <PlacePicker v-model:query="editLocationQuery" v-model:place="editLocationPlace" v-model:busy="editPlaceBusy"
-                    :disabled="editLocationSaving" label="Memory location" />
-                  <button type="button" :disabled="editLocationSaving || editPlaceBusy" @click="saveMemoryPlace(item)">Save location</button>
-                  <button type="button" :disabled="editLocationSaving" @click="editingLocation = undefined">Cancel</button>
-                  <p v-if="editLocationError" class="admin-error" role="alert">{{ editLocationError }}</p>
+                  <button type="button" class="album-icon-button danger memory-delete" :disabled="deleting"
+                    :aria-label="`Delete ${item.caption}`" title="Delete memory" @click="deleteMemories([item])">
+                    <Trash2 aria-hidden="true" />
+                  </button>
                 </div>
               </div>
             </li>
@@ -1058,7 +1313,7 @@ async function publish() {
           <h1>Manage albums</h1>
           <p class="admin-subtitle">Create, rename and organize your albums.</p>
         </div>
-        <button class="admin-secondary" type="button" @click="openAlbumDialog()">New album</button>
+        <button class="admin-primary" type="button" @click="openAlbumDialog()">New album</button>
       </div>
       <p v-if="albumsNote" class="admin-status" role="status">{{ albumsNote }}</p>
       <p v-if="albumsError" class="admin-error" role="alert">{{ albumsError }}</p>
@@ -1067,18 +1322,39 @@ async function publish() {
       <div v-else-if="albumCards.length" class="admin-album-list">
         <div v-for="album in albumCards" :key="album.id" class="album-card">
           <div class="album-cover">
-            <img v-if="album.cover_id && album.has_thumb" :src="sitePath(`/api/admin/photos/${album.cover_id}/thumb`)" alt="" loading="lazy" />
-            <img v-else-if="album.cover_id" :src="sitePath(`/api/admin/photos/${album.cover_id}`)" alt="" loading="lazy" />
-            <span v-else class="album-cover-empty"><Images /></span>
+            <img v-if="album.uploaded_cover_version" :src="uploadedCoverImage(album)" :style="{ objectPosition: `${album.cover_x}% ${album.cover_y}%` }" alt="" loading="lazy" />
+            <img v-else-if="album.cover_id && album.has_thumb" :src="sitePath(`/api/admin/photos/${album.cover_id}/thumb`)" :style="{ objectPosition: `${album.cover_x}% ${album.cover_y}%` }" alt="" loading="lazy" />
+            <img v-else-if="album.cover_id" :src="sitePath(`/api/admin/photos/${album.cover_id}`)" :style="{ objectPosition: `${album.cover_x}% ${album.cover_y}%` }" alt="" loading="lazy" />
+            <span v-else class="album-cover-empty"><Images aria-hidden="true" /></span>
+            <button type="button" class="album-icon-button album-cover-edit"
+              :aria-label="`Edit cover for ${album.name}`" title="Edit cover" @click="openAlbumCover(album)">
+              <Pencil aria-hidden="true" />
+            </button>
           </div>
           <div class="album-card-info">
-            <strong>{{ album.name }}</strong>
+            <form v-if="renamingAlbumId === album.id" class="album-name-form"
+              @submit.prevent="renameAlbum(album)" @keydown.esc.prevent.stop="cancelRenameAlbum">
+              <input :ref="element => { renameInput = (element as HTMLInputElement | null) ?? undefined; }"
+                v-model="renameValue" aria-label="Album name" maxlength="100" required :disabled="renameSaving" />
+              <div class="album-name-actions">
+                <button class="admin-primary album-name-save" type="submit" aria-label="Save album name" title="Save album name"
+                  :disabled="renameSaving || !renameValue.trim()"><Check aria-hidden="true" /></button>
+                <button class="album-icon-button" type="button" aria-label="Cancel rename" title="Cancel rename"
+                  :disabled="renameSaving" @click="cancelRenameAlbum"><X aria-hidden="true" /></button>
+              </div>
+              <p v-if="renameError" class="admin-error" role="alert">{{ renameError }}</p>
+            </form>
+            <button v-else type="button" class="album-name-edit" :aria-label="`Rename ${album.name}`"
+              title="Edit album name" @click="openRenameAlbum(album)">
+              <strong>{{ album.name }}</strong>
+            </button>
             <small>{{ album.count }} {{ album.count === 1 ? 'memory' : 'memories' }}</small>
           </div>
           <div class="album-card-actions">
-            <button type="button" class="text-button" :disabled="!album.cover_id" @click="openAlbumCover(album)">Choose cover</button>
-            <button type="button" class="text-button" @click="openRenameAlbum(album)">Rename</button>
-            <button type="button" class="text-button danger" @click="openDeleteAlbum(album)">Delete</button>
+            <button type="button" class="album-icon-button danger" :aria-label="`Delete ${album.name}`"
+              title="Delete album" @click="openDeleteAlbum(album)">
+              <Trash2 aria-hidden="true" />
+            </button>
           </div>
         </div>
       </div>
@@ -1092,7 +1368,10 @@ async function publish() {
         <p class="admin-subtitle">Manage family and tablet settings</p>
         <div class="family-cards">
           <button v-for="m in members" :key="m.id" type="button" class="family-card" @click="openMember(m.id)">
-            <span class="family-dot" :style="{ background: memberThemeColor(m) }"></span>
+            <span class="family-dot family-profile-badge" :style="{ '--badge-color': memberThemeColor(m) }" aria-hidden="true">
+              <UserRound class="family-profile-person" />
+              <Heart class="family-profile-heart" />
+            </span>
             <span class="family-card-info">
               <strong>{{ m.name }}</strong>
               <small>{{ m.theme_name || themes.find(t => t.id === m.theme_id)?.name || 'No theme' }}</small>
@@ -1100,7 +1379,7 @@ async function publish() {
             <ArrowRight class="family-chevron" />
           </button>
         </div>
-        <button class="admin-secondary family-add-btn" type="button" @click="showAddMember">New Member</button>
+        <button class="admin-primary family-add-btn" type="button" @click="showAddMember">New Member</button>
       </template>
 
       <template v-else-if="activeMember">
@@ -1170,6 +1449,7 @@ async function publish() {
           <p v-if="pairError" class="admin-error" role="alert">{{ pairError }}</p>
         </section>
 
+        <p v-if="familyError" class="admin-error" role="alert">{{ familyError }}</p>
         <p v-if="familyStatus" class="admin-status" role="status">{{ familyStatus }}</p>
       </template>
     </template>
@@ -1183,13 +1463,47 @@ async function publish() {
         <PlacePicker v-model:query="currentPlaceQuery" v-model:place="currentPlace" v-model:busy="currentPlaceBusy"
           :disabled="currentPlaceSaving" :empty-label="defaultLocationLabel" require-place label="Current city or region" />
         <div class="place-actions">
-          <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy || !currentPlace" @click="saveCurrentPlace()">Update location</button>
-          <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy" @click="saveCurrentPlace(true)">Clear</button>
-          <button type="button" :disabled="currentPlaceSaving || currentPlaceBusy || !currentPlace" @click="saveDefaultPlace">Set default</button>
+          <button type="button" class="admin-primary" :disabled="currentPlaceSaving || currentPlaceBusy || !currentPlace" @click="saveCurrentPlace()">Update location</button>
+          <button type="button" class="location-clear" :disabled="currentPlaceSaving || currentPlaceBusy" @click="saveCurrentPlace(true)">Clear</button>
+          <button type="button" class="location-default" :disabled="currentPlaceSaving || currentPlaceBusy || !currentPlace" @click="saveDefaultPlace">Set default</button>
         </div>
         <p v-if="defaultPlace" class="admin-subtle">Default location · {{ shortPlaceLabel(defaultPlace) }}</p>
-        <p v-if="currentPlaceStatus" role="status">{{ currentPlaceStatus }}</p>
+
+        <div class="trip-cover-section" style="margin-top: 1.25rem;">
+          <p class="trip-field-label">Location photo</p>
+          <div class="trip-cover-preview" v-if="tripHasCover">
+            <img :src="sitePath('/api/settings/trip-cover')" alt="Current location" class="trip-cover-img" />
+            <button type="button" class="admin-danger-sm" :disabled="tripCoverDeleting" @click="deleteTripCover">
+              <Pencil /> {{ tripCoverDeleting ? 'Removing…' : 'Change photo' }}
+            </button>
+          </div>
+          <AdminMediaPicker v-else accept="image/*" :hint="tripCoverUploading ? 'Uploading…' : 'JPG or PNG, up to 5 MB'"
+            title="Location photo" :disabled="tripCoverUploading" @select="handleTripCoverFiles" />
+        </div>
+
+        <p v-if="currentPlaceError" class="admin-error" role="alert">{{ currentPlaceError }}</p>
+        <p v-if="currentPlaceStatus" class="admin-status" role="status">{{ currentPlaceStatus }}</p>
       </div>
+
+      <hr class="admin-divider" />
+      <h2>Upcoming trip</h2>
+      <p class="admin-subtitle">Set a countdown on the tablet dashboard.</p>
+
+      <div class="trip-settings-form">
+        <PlacePicker ref="tripDestPicker" v-model:query="tripDestQuery" v-model:place="tripDestPlace" v-model:busy="tripDestBusy"
+          :disabled="familySaving" :empty-label="tripDestinationName || 'Choose a destination'" label="Destination" require-place
+          :commit="saveTripDestination" />
+
+        <AdminDatePicker label="Departure date" :model-value="tripDepartureDate" :disabled="familySaving"
+          @update:model-value="(v: string) => { tripDepartureDate = v; saveTripIfReady(); }" />
+
+        <button v-if="hasSavedTrip" type="button" class="admin-danger-sm" @click="cancelTrip">
+          <X /> Cancel upcoming trip
+        </button>
+      </div>
+
+      <p v-if="familyError" class="admin-error" role="alert">{{ familyError }}</p>
+      <p v-if="familyStatus" class="admin-status" role="status">{{ familyStatus }}</p>
     </template>
 
 
@@ -1233,39 +1547,58 @@ async function publish() {
       </div>
     </dialog>
 
-    <dialog ref="coverDialog" class="admin-dialog" @cancel="coverSaving && $event.preventDefault()">
+    <dialog ref="coverDialog" class="admin-dialog cover-picker" aria-labelledby="cover-picker-title"
+      @cancel="coverSaving && $event.preventDefault()" @close="clearCoverUpload">
       <form class="dialog-body" @submit.prevent="saveAlbumCover">
-        <h2>Choose a cover for {{ coverAlbum?.name }}</h2>
-        <button type="button" class="admin-secondary" :aria-pressed="!coverChoice"
-          :disabled="coverSaving" @click="coverChoice = ''">Use automatic cover</button>
-        <div class="album-cover-options">
-          <button v-for="item in coverOptions" :key="item.id" type="button" :aria-pressed="coverChoice === item.id"
-            :disabled="coverSaving" @click="coverChoice = item.id">
-            <img :src="sitePath(`/api/admin/photos/${item.id}${item.has_thumb ? '/thumb' : ''}`)" alt="" loading="lazy" />
-            <span>{{ item.caption }}</span>
-          </button>
+        <header class="cover-picker-heading">
+          <div>
+            <h2 id="cover-picker-title">Edit album cover</h2>
+            <p>{{ coverAlbum?.name }}</p>
+          </div>
+          <button type="button" class="text-button" :disabled="coverSaving || !coverChoice"
+            title="Reset to automatic cover" @click="resetAlbumCover">Reset</button>
+        </header>
+        <figure v-if="coverPreviewSource" class="cover-picker-preview">
+          <img :src="coverPreviewSource" :style="{ objectPosition: coverPosition }"
+            :class="{ dragging: coverDragging }" alt="Album cover preview" draggable="false" tabindex="0"
+            aria-describedby="cover-preview-hint"
+            @pointerdown="startCoverDrag" @pointermove="moveCoverDrag" @lostpointercapture="stopCoverDrag"
+            @keydown="moveCoverWithKey" />
+          <figcaption>
+            <div>
+              <span>{{ coverPreviewCaption }}</span>
+              <small id="cover-preview-hint">Drag or use arrow keys to reposition.</small>
+            </div>
+            <button type="button" class="text-button" :disabled="coverSaving || (coverX === 50 && coverY === 50)"
+              @click="centerCover">Center</button>
+          </figcaption>
+        </figure>
+        <div class="cover-picker-modes" role="group" aria-label="Cover source">
+          <button type="button" :aria-pressed="coverMode === 'choose'" :disabled="coverSaving"
+            @click="coverMode = 'choose'">Choose from album</button>
+          <button type="button" :aria-pressed="coverMode === 'upload'" :disabled="coverSaving"
+            @click="coverMode = 'upload'">Upload image</button>
         </div>
+        <template v-if="coverMode === 'choose'">
+          <div v-if="coverOptions.length" :key="coverAlbum?.id" class="album-cover-options"
+            tabindex="0" role="region" aria-label="Available cover images">
+            <label v-for="item in coverOptions" :key="item.id" class="cover-thumbnail">
+              <input type="radio" name="album-cover-image" :value="item.id" :checked="coverChoice === item.id"
+                :aria-label="item.caption" :disabled="coverSaving" @change="selectCover(item.id)" />
+              <img :src="coverImage(item)" alt="" loading="lazy" />
+              <span v-if="coverChoice === item.id" class="cover-thumbnail-check"><Check aria-hidden="true" /></span>
+            </label>
+          </div>
+          <p v-else class="admin-subtle">No images in this album yet.</p>
+        </template>
+        <AdminMediaPicker v-else label="Upload cover image" accept="image/jpeg,image/png,image/webp"
+          :preview="coverUploadPreview" :title="coverUpload?.name"
+          :hint="coverUpload ? 'Tap to choose a different image' : 'JPEG, PNG, or WebP up to 12 MB'"
+          :disabled="coverSaving" @select="chooseCoverUpload" />
         <p v-if="coverError" class="admin-error" role="alert">{{ coverError }}</p>
         <div class="dialog-actions">
           <button type="button" class="admin-secondary" :disabled="coverSaving" @click="coverDialog?.close()">Cancel</button>
           <button type="submit" class="admin-primary" :disabled="coverSaving">{{ coverSaving ? 'Saving…' : 'Save cover' }}</button>
-        </div>
-      </form>
-    </dialog>
-
-    <!-- Rename album dialog -->
-    <dialog ref="renameDialog" class="admin-dialog" @cancel="renameSaving && $event.preventDefault()">
-      <form class="dialog-body" @submit.prevent="renameAlbum">
-        <h2>Rename album</h2>
-        <label>Album name
-          <input v-model="renameValue" required maxlength="100" :disabled="renameSaving" autofocus />
-        </label>
-        <p v-if="renameError" class="admin-error" role="alert">{{ renameError }}</p>
-        <div class="dialog-actions">
-          <button class="admin-secondary" type="button" :disabled="renameSaving" @click="renameDialog?.close()">Cancel</button>
-          <button class="admin-primary" type="submit" :disabled="renameSaving || !renameValue.trim()">
-            {{ renameSaving ? 'Renaming…' : 'Rename' }}
-          </button>
         </div>
       </form>
     </dialog>
@@ -1275,13 +1608,13 @@ async function publish() {
       <div class="dialog-body">
         <h2>Delete "{{ deletingAlbumName }}"?</h2>
         <label class="delete-option">
-          <input v-model="deleteWithPhotos" type="checkbox" :disabled="deleteSaving" />
-          Also delete all photos and videos in this album
+          <input v-model="keepAlbumPhotos" type="checkbox" :disabled="deleteSaving" />
+          Keep Photos
         </label>
-        <p class="admin-hint">{{ deleteWithPhotos ? 'All memories in this album will be permanently deleted.' : 'Photos and videos will be moved to uncategorized.' }}</p>
+        <p class="admin-hint">{{ keepAlbumPhotos ? 'Photos and videos will stay in All memories.' : 'Photos and videos in this album will be permanently deleted.' }}</p>
         <div class="dialog-actions">
           <button class="admin-secondary" type="button" :disabled="deleteSaving" @click="deleteDialog?.close()">Cancel</button>
-          <button class="admin-primary danger" type="button" :disabled="deleteSaving" @click="confirmDeleteAlbum">
+          <button class="admin-destructive" type="button" :disabled="deleteSaving" @click="confirmDeleteAlbum">
             {{ deleteSaving ? 'Deleting…' : 'Delete album' }}
           </button>
         </div>

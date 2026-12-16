@@ -13,6 +13,8 @@ export type Memory = Photo & {
   created?: string;
   album?: string;
   isAlbumCover?: boolean;
+  albumCoverImage?: string;
+  albumCoverPosition?: string;
   location?: string;
   place?: SavedPlace | null;
   kind?: 'photo' | 'video';
