@@ -79,7 +79,7 @@ export function photoApi(path, { https = false, cookiePath = '/', whatsapp, ...m
       if (url.pathname === '/api/mailbox' || url.pathname.startsWith('/api/mailbox/') || url.pathname === '/api/admin/mailbox') {
         return await mailboxCtrl(req, res, url, session, join(mediaDir, 'mailbox'));
       }
-      if (url.pathname === '/api/settings' || url.pathname.startsWith('/api/admin/settings') ||
+      if (url.pathname === '/api/settings' || url.pathname === '/api/settings/profile-photo' || url.pathname.startsWith('/api/admin/settings') ||
           url.pathname.startsWith('/api/admin/members')) {
         return await settingsCtrl(req, res, url, session);
       }
@@ -96,3 +96,4 @@ export function photoApi(path, { https = false, cookiePath = '/', whatsapp, ...m
     });
   };
 }
+

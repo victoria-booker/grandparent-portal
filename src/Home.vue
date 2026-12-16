@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ArrowRight, Check, ChevronLeft, ChevronRight, Download, House, Image, Mail, Map as MapIcon, MapPin, Moon, Play, Sun, Video } from 'lucide-vue-next';
+import { ArrowRight, Check, ChevronLeft, ChevronRight, Download, House, Image, Mail, MailOpen, Map as MapIcon, MapPin, Moon, Play, Sun, Video } from 'lucide-vue-next';
 import { memories, photo, still, texas, thailand, travelDemoMemories } from './demo';
 
 import type { Memory } from './demo';
@@ -42,6 +42,10 @@ const tripDestinationTimezone = ref('');
 const tripDestinationPlace = ref<SavedPlace | null>(null);
 const tripTimezone = ref(texas);
 const tripHasCover = ref(false);
+const callZPhotoVersion = ref<string | null>(null);
+const callZPhotoUrl = computed(() => callZPhotoVersion.value
+  ? sitePath(`/api/settings/profile-photo?v=${encodeURIComponent(callZPhotoVersion.value)}`)
+  : photo('z'));
 const themeName = computed(() => theme.value?.name.toLowerCase());
 const themeStyle = computed(() => {
   if (!theme.value || themeName.value === 'blue' || themeName.value === 'purple') return undefined;
@@ -57,10 +61,12 @@ const mailboxError = ref('');
 const unreadNotes = computed(() => notes.value.filter(note => !note.read).length);
 const phoneDeliveryReady = ref<boolean>();
 const mailboxPath = `/api/mailbox?memberId=${memberId}`;
-const openedNotes = ref<number[]>([]);
-const mailboxPageSize = 10;
-const visibleNoteCount = ref(mailboxPageSize);
-const visibleNotes = computed(() => notes.value.slice(0, visibleNoteCount.value));
+const archiveNotes = ref<MailboxNote[]>([]);
+const selectedMail = ref<MailboxNote>();
+const animateMail = ref(false);
+const unreadMail = computed(() => notes.value.filter(note => !note.read));
+const recentMail = computed(() => notes.value.filter(note => note.read && Date.parse(note.created) >= Date.now() - 30 * 86_400_000));
+const readingMail = computed(() => notes.value.find(note => note.id === selectedMail.value?.id) ?? selectedMail.value);
 const pushSupported = Boolean(props.profile) && supportsMailboxPush();
 const pushEnabled = ref(false);
 const pushBusy = ref(false);
@@ -121,7 +127,8 @@ const uploads = ref<Memory[]>([]);
 // The home screen rotates photos only; videos live in the Family Album.
 const photoUploads = computed(() => uploads.value.filter(memory => memory.kind !== 'video'));
 const familyMemories = computed(() => [...photoUploads.value, ...memories]);
-const specialMemories = computed<Memory[]>(() => notes.value.flatMap(note =>
+const archiveAndRecent = computed(() => [...new Map([...archiveNotes.value, ...notes.value].map(note => [note.id, note])).values()]);
+const specialMemories = computed<Memory[]>(() => archiveAndRecent.value.flatMap(note =>
   note.attachments.map(attachment => ({
     album: 'Special Memories',
     caption: note.subject || 'Special message',
@@ -322,7 +329,8 @@ function albumCover(album: Album) {
   }
   return album.memories.find(memory => still(memory)) ?? album.memories[0];
 }
-const currentAlbum = computed(() => albums.value.find(album => album.key === openAlbumKey.value) ?? albums.value[0]);
+const currentAlbum = computed(() => albums.value.find(album => album.key === openAlbumKey.value)
+  ?? (openAlbumKey.value === 'special memories' ? { key: 'special memories', title: 'Special Memories', memories: [] } : albums.value[0]));
 const collectionMemories = computed(() => isTravelView.value ? selectedPlace.value?.memories ?? [] : currentAlbum.value.memories);
 const albumDownloadItems = computed(() => selectingPhotos.value
   ? currentAlbum.value.memories.filter(memory => memory.kind !== 'video' && selectedPhotos.value.has(memory.image))
@@ -400,7 +408,7 @@ function stepViewer(direction: 1 | -1) {
 // If the admin deletes what is on screen, close the viewer or leave the emptied album.
 watch(viewed, memory => { if (!memory && viewerImage.value) viewer.value?.close(); });
 watch(albums, list => {
-  if (view.value === 'album' && !list.some(album => album.key === openAlbumKey.value)) view.value = 'albums';
+  if (view.value === 'album' && openAlbumKey.value !== 'special memories' && !list.some(album => album.key === openAlbumKey.value)) view.value = 'albums';
 });
 function viewerKey(event: KeyboardEvent) {
   if (event.key === 'ArrowRight') stepViewer(1);
@@ -538,12 +546,25 @@ function selectPhoto(memory: Memory) {
   startRotation();
 }
 
+let archiveRequest: Promise<void> | undefined;
+let nextArchiveRefresh = 0;
+function refreshMailboxArchive(force = false) {
+  if (archiveRequest) return archiveRequest;
+  if (!force && (document.hidden || Date.now() < nextArchiveRefresh)) return Promise.resolve();
+  archiveRequest = mailboxRequest<MailboxNote[]>(mailboxPath + '&scope=memories', undefined, feedRequest.signal)
+    .then(received => { archiveNotes.value = received; nextArchiveRefresh = Date.now() + 60_000; })
+    .catch(() => { nextArchiveRefresh = Date.now() + 10_000; })
+    .finally(() => { archiveRequest = undefined; });
+  return archiveRequest;
+}
+watch(view, active => { if (active === 'albums' || active === 'album') void refreshMailboxArchive(true); });
+
 async function refreshMailbox() {
   if (mailboxLoading.value || document.hidden) return;
   mailboxLoading.value = true;
   mailboxError.value = '';
   try {
-    const received = await mailboxRequest<MailboxNote[]>(mailboxPath, undefined, feedRequest.signal);
+    const received = await mailboxRequest<MailboxNote[]>(mailboxPath + '&scope=recent', undefined, feedRequest.signal);
     notes.value = received.map(note => acknowledgedNotes.has(note.id) ? { ...note, read: true } : note);
     const arrivals = notes.value.filter(note => !note.read && !alertedNotes.has(note.id));
     if (props.profile && arrivals.length) {
@@ -561,7 +582,8 @@ async function refreshMailbox() {
 }
 
 async function openMessage(note: MailboxNote) {
-  openedNotes.value = [...openedNotes.value, note.id];
+  selectedMail.value = note;
+  animateMail.value = !note.read;
   if (note.id === newDelivery.value?.id) newDelivery.value = undefined;
   if (note.read) return;
   try {
@@ -595,6 +617,7 @@ async function loadSettings() {
       const data = await response.json();
       whatsappNumber.value = data.whatsapp || '';
       displayName.value = data.displayName || '';
+      callZPhotoVersion.value = data.callZPhotoVersion ?? null;
       theme.value = data.theme ?? null;
       if (data.trip) {
         tripDepartureDate.value = data.trip.departureDate || '';
@@ -621,6 +644,7 @@ let settingsRefreshCount = 0;
 function refreshDashboard() {
   void refreshFamilyPhotos();
   void refreshMailbox();
+  void refreshMailboxArchive();
   void loadPhoneDelivery();
   if (++settingsRefreshCount % 3 === 0) {
     void loadSettings();
@@ -630,10 +654,16 @@ function refreshDashboard() {
 
 function showNotice(title: typeof notice.value) {
   notice.value = title;
-  openedNotes.value = [];
-  visibleNoteCount.value = mailboxPageSize;
+  selectedMail.value = undefined;
+  animateMail.value = false;
   dialog.value?.showModal();
   if (title === 'Mailbox') void refreshMailbox();
+}
+
+function showMoreMemories() {
+  dialog.value?.close();
+  showAlbum('special memories');
+  void refreshMailboxArchive(true);
 }
 
 async function enableDeliveryAlerts() {
@@ -661,7 +691,6 @@ function readNewDelivery() {
   if (!note) return;
   exitIdle();
   showNotice('Mailbox');
-  visibleNoteCount.value = Math.max(mailboxPageSize, notes.value.findIndex(item => item.id === note.id) + 1);
   void openMessage(note);
 }
 
@@ -718,7 +747,7 @@ onUnmounted(() => {
         <button :aria-current="isTravelView ? 'page' : undefined" @click="openTravelMap()"><MapIcon /> Our Travels</button>
       </nav>
       <div class="call-station">
-        <img :src="photo('z')" alt="Sample portrait of Z" />
+        <img :src="callZPhotoUrl" alt="Portrait of Z" @error="callZPhotoVersion = null" />
         <button :disabled="callQuietHours" :title="callQuietHours ? 'Available after 7 AM' : ''" @click="callZ()"><Video /> Call Z</button>
       </div>
     </aside>
@@ -853,6 +882,7 @@ onUnmounted(() => {
               </form>
             </div>
           </div>
+          <p v-if="view === 'album' && !collectionMemories.length">No memories in this album yet.</p>
           <ul class="album-grid" :aria-label="collectionTitle">
             <li v-for="memory in collectionMemories" :key="memory.image">
               <button :aria-label="`${selectingPhotos && memory.kind !== 'video' ? 'Select' : 'Open'} ${memory.kind === 'video' ? 'video' : 'photo'}: ${memory.caption}`"
@@ -908,28 +938,72 @@ onUnmounted(() => {
 
     <dialog ref="dialog" :class="{ 'mailbox-dialog': notice === 'Mailbox' }"
       :aria-label="notice" @click.self="dialog?.close()">
-      <h2>{{ notice }}</h2>
       <template v-if="notice === 'Mailbox'">
-        <button v-if="pushSupported && !pushEnabled" type="button" :disabled="pushBusy" @click="enableDeliveryAlerts">
-          Turn on delivery alerts
-        </button>
-        <p v-if="pushStatus" role="status">{{ pushStatus }}</p>
-        <p v-if="mailboxError" role="status">{{ mailboxError }}</p>
-        <p v-else-if="mailboxLoading && !notes.length" role="status">Opening your mailbox…</p>
-        <p v-else-if="!notes.length">No notes yet.</p>
-        <ul v-if="notes.length" class="mailbox-notes" aria-label="Notes from your family">
-          <li v-for="note in visibleNotes" :key="note.id">
-            <MailboxLetter :note="note" :member-id="memberId" :phone-delivery-ready="phoneDeliveryReady" :opened="openedNotes.includes(note.id)"
-              :date-label="memoryDateLabel(note.created, familyToday, zone)"
-              @open="openMessage(note)" />
-          </li>
-          <li v-if="visibleNoteCount < notes.length">
-            <button type="button" @click="visibleNoteCount += mailboxPageSize">Older messages</button>
-          </li>
-        </ul>
+        <header class="mailbox-header">
+          <h2>Mailbox</h2>
+          <span v-if="unreadNotes" class="mailbox-unread-count">{{ unreadNotes }} new {{ unreadNotes === 1 ? 'message' : 'messages' }}</span>
+        </header>
+        <div v-if="pushSupported && !pushEnabled || pushStatus || mailboxError" class="mailbox-status">
+          <button v-if="pushSupported && !pushEnabled" type="button" :disabled="pushBusy" @click="enableDeliveryAlerts">Turn on delivery alerts</button>
+          <p v-if="pushStatus" role="status">{{ pushStatus }}</p>
+          <p v-if="mailboxError" role="status">{{ mailboxError }}</p>
+        </div>
+        <div class="mailbox-layout" :class="{ 'mailbox-reading': readingMail }">
+          <section class="mailbox-list" aria-label="Messages">
+            <template v-if="unreadMail.length">
+              <h3>Special Deliveries</h3>
+              <ul class="mailbox-notes">
+                <li v-for="note in unreadMail" :key="note.id">
+                  <button type="button" class="mail-letter-button mailbox-new" :aria-label="'Open ' + (note.subject || 'Special message') + ' from ' + note.sender"
+                    :aria-pressed="readingMail?.id === note.id" @click="openMessage(note)">
+                    <span class="mail-envelope" aria-hidden="true">
+                      <span class="mail-envelope-paper"></span><span class="mail-envelope-front"></span>
+                      <span class="mail-envelope-flap"></span><span class="mail-envelope-seal">♥</span>
+                    </span>
+                    <span class="mailbox-row-copy">
+                      <strong>{{ note.subject || 'Special message' }}</strong>
+                      <small>From {{ note.sender }} · {{ memoryDateLabel(note.created, familyToday, zone) }}</small>
+                      <small>Tap to open</small>
+                    </span>
+                  </button>
+                </li>
+              </ul>
+            </template>
+            <h3>Recent Messages</h3>
+            <p v-if="mailboxLoading && !notes.length" role="status">Opening your mailbox…</p>
+            <p v-else-if="!recentMail.length" class="mailbox-empty">No opened messages in the last 30 days.</p>
+            <ul v-else class="mailbox-notes mailbox-history">
+              <li v-for="note in recentMail" :key="note.id">
+                <button type="button" class="mailbox-history-row" :aria-label="'Open ' + (note.subject || 'Special message') + ' from ' + note.sender"
+                  :aria-pressed="readingMail?.id === note.id" @click="openMessage(note)">
+                  <MailOpen aria-hidden="true" />
+                  <span class="mailbox-row-copy">
+                    <strong>{{ note.subject || 'Special message' }}</strong>
+                    <small>{{ note.sender }} · {{ memoryDateLabel(note.created, familyToday, zone) }}</small>
+                  </span>
+                  <ChevronRight aria-hidden="true" />
+                </button>
+              </li>
+            </ul>
+          </section>
+          <section class="mailbox-reader" aria-label="Selected message">
+            <button v-if="readingMail" type="button" class="mailbox-back" @click="selectedMail = undefined"><ChevronLeft /> Back to messages</button>
+            <MailboxLetter v-if="readingMail" :key="readingMail.id" :note="readingMail" :member-id="memberId"
+              :phone-delivery-ready="phoneDeliveryReady" :animate="animateMail"
+              :date-label="memoryDateLabel(readingMail.created, familyToday, zone)" />
+            <div v-else class="mailbox-reader-empty"><MailOpen aria-hidden="true" /><p>Select a message to read it.</p></div>
+          </section>
+        </div>
+        <footer class="mailbox-footer">
+          <button class="mailbox-more" type="button" @click="showMoreMemories">View All Memories <ArrowRight /></button>
+          <form method="dialog"><button autofocus>Close</button></form>
+        </footer>
       </template>
-      <p v-else>Calling hasn't been set up yet. Ask your family to add a WhatsApp number in the admin settings.</p>
-      <form method="dialog"><button autofocus>Close</button></form>
+      <template v-else>
+        <h2>{{ notice }}</h2>
+        <p>Calling hasn't been set up yet. Ask your family to add a WhatsApp number in the admin settings.</p>
+        <form method="dialog"><button autofocus>Close</button></form>
+      </template>
     </dialog>
 
     <MailboxDeliveryBanner v-if="newDelivery" :note="newDelivery"
@@ -946,3 +1020,5 @@ onUnmounted(() => {
     </Transition>
   </div>
 </template>
+
+

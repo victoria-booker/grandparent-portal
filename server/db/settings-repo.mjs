@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { placeTimezone, validTimezone } from '../family-time.mjs';
 
 export function createSettingsRepository(db) {
@@ -28,6 +29,20 @@ export function createSettingsRepository(db) {
 
     getTripCover() {
       return db.prepare('SELECT trip_cover, trip_cover_mime FROM family_settings WHERE id = 1').get();
+    },
+
+    getCallZPhotoVersion() {
+      return db.prepare('SELECT call_z_photo_version AS version FROM family_settings WHERE id = 1').get()?.version ?? null;
+    },
+
+    getCallZPhoto() {
+      return db.prepare('SELECT call_z_photo AS bytes FROM family_settings WHERE id = 1').get()?.bytes ?? null;
+    },
+
+    setCallZPhoto(bytes) {
+      const version = bytes ? createHash('sha256').update(bytes).digest('hex') : null;
+      db.prepare('UPDATE family_settings SET call_z_photo = ?, call_z_photo_version = ? WHERE id = 1').run(bytes, version);
+      return version;
     },
 
     listMembers() {
@@ -137,6 +152,7 @@ export function createSettingsRepository(db) {
       return {
         whatsapp: family?.whatsapp || '',
         displayName: member?.display_name || '',
+        callZPhotoVersion: this.getCallZPhotoVersion(),
         theme: member?.theme_name ? {
           name: member.theme_name,
           primaryColor: member.primary_color,
@@ -156,3 +172,4 @@ export function createSettingsRepository(db) {
     },
   };
 }
+

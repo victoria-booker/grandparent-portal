@@ -131,7 +131,10 @@ export function createMailboxController(mailboxRepo, json, notify = async () => 
         return res.end(bytes);
       }
 
-      return json(res, 200, mailboxRepo.listForMember(id));
+      const scope = url.searchParams.get('scope') || 'all';
+      if (!['all', 'recent', 'memories'].includes(scope)) return json(res, 400, { error: 'Unknown mailbox view.' });
+      const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
+      return json(res, 200, mailboxRepo.listForMember(id, { scope, since }));
     }
 
     if (req.method !== 'POST' || req.headers['x-bookers-action'] !== '1') {
@@ -216,3 +219,4 @@ export function createMailboxController(mailboxRepo, json, notify = async () => 
     return json(res, 403, { error: 'This account cannot perform that mailbox action.' });
   };
 }
+
