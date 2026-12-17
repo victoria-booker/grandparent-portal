@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ArrowLeft, ArrowRight, Check, FolderOpen, Heart, Images, Mail, MapPin, Pencil, Phone, Tablet, Trash2, UserRound, UsersRound, Video, X } from 'lucide-vue-next';
+import { ArrowLeft, ArrowRight, Check, FolderOpen, Heart, Images, Mail, MapPin, MessageCircle, Pencil, Phone, Send, Tablet, Trash2, UserRound, UsersRound, Video, X } from 'lucide-vue-next';
 import { accessRequest } from './access';
 import { pagePath, sitePath } from './paths';
 import ComposeNote from './ComposeNote.vue';
@@ -29,6 +29,7 @@ interface Entry {
   recipients: { id: number; name: string }[];
   kind: 'photo' | 'video';
   has_thumb: number;
+  commentCount?: number;
 }
 const photoTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const videoTypes = ['video/mp4', 'video/quicktime', 'video/webm'];
@@ -172,8 +173,12 @@ const coverPreview = computed(() => coverChoice.value
   ? coverOptions.value.find(item => item.id === coverChoice.value)
   : coverOptions.value[0]);
 
-function coverImage(item: Entry) {
+function itemImageUrl(item: Entry) {
+  if (item.id.startsWith('mailbox:')) return sitePath(`/api/mailbox/attachments/${item.id.slice(8)}`);
   return sitePath(`/api/admin/photos/${item.id}${item.has_thumb ? '/thumb' : ''}`);
+}
+function coverImage(item: Entry) {
+  return itemImageUrl(item);
 }
 
 function uploadedCoverImage(album: AlbumCard) {
@@ -1024,6 +1029,68 @@ async function uploadThumb(id: string, thumb: Blob) {
 }
 
 const manageError = ref('');
+
+interface Comment { id: number; author_name: string; author_role: string; body: string; created: string; }
+const openCommentsId = ref('');
+const commentList = ref<Comment[]>([]);
+const commentText = ref('');
+const commentSending = ref(false);
+
+function commentPath(id: string) {
+  return id.startsWith('mailbox:') ? `/api/mailbox/attachments/${id.slice(8)}/comments` : `/api/photos/${id}/comments`;
+}
+
+async function toggleComments(photoId: string) {
+  if (openCommentsId.value === photoId) { openCommentsId.value = ''; return; }
+  openCommentsId.value = photoId;
+  commentList.value = [];
+  commentText.value = '';
+  try {
+    const res = await fetch(sitePath(commentPath(photoId)));
+    if (res.ok) commentList.value = await res.json();
+  } catch { /* silent */ }
+}
+
+async function postComment(photoId: string) {
+  const body = commentText.value.trim();
+  if (!body || commentSending.value) return;
+  commentSending.value = true;
+  try {
+    const res = await fetch(sitePath(commentPath(photoId)), {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bookers-Action': '1' },
+      body: JSON.stringify({ body }),
+    });
+    if (res.ok) {
+      const c: Comment = await res.json();
+      commentList.value.push(c);
+      commentText.value = '';
+      const item = items.value.find(i => i.id === photoId);
+      if (item) item.commentCount = (item.commentCount ?? 0) + 1;
+    } else {
+      console.error('[comment] post failed:', res.status, await res.text());
+    }
+  } catch (e) { console.error('[comment] post error:', e); } finally { commentSending.value = false; }
+}
+
+async function deleteComment(photoId: string, commentId: number) {
+  try {
+    const res = await fetch(sitePath(`${commentPath(photoId)}/${commentId}`), { method: 'DELETE' });
+    if (res.ok) {
+      commentList.value = commentList.value.filter(c => c.id !== commentId);
+      const item = items.value.find(i => i.id === photoId);
+      if (item && (item.commentCount ?? 0) > 0) item.commentCount = (item.commentCount ?? 1) - 1;
+    }
+  } catch { /* silent */ }
+}
+
+function commentTime(iso: string) {
+  const d = new Date(iso);
+  const diff = Date.now() - d.getTime();
+  if (diff < 60000) return 'Just now';
+  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
+  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
 const { message: manageNote, show: showManageNote, clear: clearManageNote } = useAdminSuccess();
 const NO_ALBUM_FILTER = '__none__';
 const pageSize = 10;
@@ -1345,8 +1412,8 @@ async function publish() {
         <button class="family-card" type="button" @click="navigate('profile-photo')">
           <span class="family-dot content-card-icon"><UserRound aria-hidden="true" /></span>
           <span class="family-card-info">
-            <strong>Call Z profile photo</strong>
-            <small>Change the picture above Call Z.</small>
+            <strong>Profile Picture</strong>
+            <small>Change the profile picture displayed above the Call Z button.</small>
           </span>
           <ArrowRight class="family-chevron" aria-hidden="true" />
         </button>
@@ -1355,8 +1422,8 @@ async function publish() {
 
     <template v-else-if="view === 'profile-photo'">
       <button class="admin-back" type="button" @click="navigate('content')"><ArrowLeft /> Back</button>
-      <h1>Call Z profile photo</h1>
-      <p class="admin-subtitle">Shown above Call Z on every family tablet.</p>
+      <h1>Profile Picture</h1>
+      <p class="admin-subtitle">Photo above Call Z button on every family tablet.</p>
       <section class="call-z-photo-settings">
         <div class="call-z-preview-wrap">
           <small class="call-z-preview-label">Dashboard preview</small>
@@ -1476,7 +1543,7 @@ async function publish() {
             <li v-for="item in visible" :key="item.id" :class="{ chosen: selection.includes(item.id) }">
               <div class="memory-media">
                 <img v-if="item.has_thumb || item.kind === 'photo'" class="memory-preview" alt="" loading="lazy"
-                  :src="sitePath(item.has_thumb ? `/api/admin/photos/${item.id}/thumb` : `/api/admin/photos/${item.id}`)" />
+                  :src="itemImageUrl(item)" />
                 <span v-if="item.kind === 'video'" class="memory-video-badge"><Video aria-hidden="true" /> Video</span>
                 <label v-if="managing" class="memory-select">
                   <input type="checkbox" class="pick" :aria-label="`Select ${item.caption}`"
@@ -1496,11 +1563,32 @@ async function publish() {
                     <MapPin aria-hidden="true" />
                     <span>{{ item.place ? shortPlaceLabel(item.place) : item.location || 'Add location' }}</span>
                   </button>
+                  <button type="button" class="text-button memory-comments-toggle" :aria-expanded="openCommentsId === item.id" @click="toggleComments(item.id)">
+                    <MessageCircle aria-hidden="true" />
+                    <span>{{ (item.commentCount ?? 0) || 'Comment' }}{{ (item.commentCount ?? 0) > 0 ? ` comment${item.commentCount === 1 ? '' : 's'}` : '' }}</span>
+                  </button>
                   <button type="button" class="album-icon-button danger memory-delete" :disabled="deleting"
                     :aria-label="`Delete ${item.caption}`" title="Delete memory" @click="deleteMemories([item])">
                     <Trash2 aria-hidden="true" />
                   </button>
                 </div>
+              </div>
+              <div v-if="openCommentsId === item.id" class="memory-comments">
+                <ul v-if="commentList.length" class="admin-comment-list">
+                  <li v-for="c in commentList" :key="c.id">
+                    <div class="admin-comment-header">
+                      <strong :class="{ 'comment-admin': c.author_role === 'admin', 'comment-tablet': c.author_role === 'tablet' }">{{ c.author_name }}</strong>
+                      <span class="comment-time">{{ commentTime(c.created) }}</span>
+                      <button type="button" class="comment-delete" aria-label="Delete comment" title="Delete comment" @click="deleteComment(item.id, c.id)"><X /></button>
+                    </div>
+                    <p>{{ c.body }}</p>
+                  </li>
+                </ul>
+                <p v-else class="admin-subtle">No comments yet.</p>
+                <form class="admin-comment-form" @submit.prevent="postComment(item.id)">
+                  <input v-model="commentText" type="text" aria-label="Write a reply" placeholder="Write a reply…" maxlength="500" />
+                  <button type="submit" :disabled="!commentText.trim() || commentSending" aria-label="Send reply"><Send aria-hidden="true" /></button>
+                </form>
               </div>
             </li>
           </ul>

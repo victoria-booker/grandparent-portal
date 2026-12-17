@@ -13,7 +13,7 @@ function coverCoordinate(value) {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100;
 }
 
-export function createPhotoController(photoRepo, travelRepo, settingsRepo, json) {
+export function createPhotoController(photoRepo, travelRepo, settingsRepo, commentRepo, json, mailboxRepo = null) {
   async function receiveVideo(req, res, url, session) {
     if (req.headers['x-bookers-upload'] !== '1') return json(res, 415, { error: 'Upload a video from the admin form.' });
     if (Number(req.headers['content-length'] ?? 0) > maxVideoBytes) {
@@ -88,12 +88,15 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
       if (memberId && id !== memberId) return json(res, 403, { error: 'This tablet cannot access that profile.' });
       if (!memberId && !settingsRepo.getMember(id)) return json(res, 400, { error: 'That family member does not exist.' });
       const rows = photoRepo.listForMember(id);
+      const photoIds = rows.map(r => r.id);
+      const commentCounts = commentRepo.countByPhoto(photoIds);
       return json(res, 200, rows.map(({ has_thumb: hasThumb, place_id: placeId, is_album_cover: isAlbumCover, album_id: albumId, uploaded_cover_version: coverVersion, cover_x: coverX, cover_y: coverY, ...row }) => ({
         ...row, isAlbumCover: Boolean(isAlbumCover), place: travelRepo.getPlace(placeId),
         albumCoverPosition: coverVersion || isAlbumCover ? `${coverX}% ${coverY}%` : undefined,
         albumCoverImage: coverVersion ? `/api/photos/album-covers/${albumId}?memberId=${id}&v=${coverVersion}` : undefined,
         image: `/api/photos/${row.id}?memberId=${id}`, alt: row.caption,
         thumb: hasThumb ? `/api/photos/${row.id}/thumb?memberId=${id}` : undefined,
+        commentCount: commentCounts[row.id] || 0,
       })));
     }
 
@@ -130,6 +133,43 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
       res.writeHead(200, { 'Content-Type': row.mime, 'Content-Length': row.bytes.length,
         'Cache-Control': immutable, 'X-Content-Type-Options': 'nosniff' });
       return res.end(row.bytes);
+    }
+
+    // Recent comments notification
+    if (url.pathname === '/api/photos/recent-comments' && req.method === 'GET') {
+      const id = memberId ?? Number(url.searchParams.get('memberId'));
+      const since = url.searchParams.get('since') || new Date().toISOString();
+      const afterId = Number(url.searchParams.get('afterId')) || 0;
+      if (!id || !settingsRepo.getMember(id)) return json(res, 400, { error: 'Choose a family member.' });
+      return json(res, 200, commentRepo.recentForMember(id, since, afterId));
+    }
+
+    // Comments
+    const commentRoute = url.pathname.match(/^\/api\/photos\/([a-f0-9-]{36})\/comments$/);
+    if (commentRoute) {
+      const photoId = commentRoute[1];
+      if (memberId && !photoRepo.getForMember(photoId, memberId)) return json(res, 404, { error: 'Photo unavailable.' });
+      if (req.method === 'GET') {
+        return json(res, 200, commentRepo.listForPhoto(photoId));
+      }
+      if (req.method === 'POST' && req.headers['x-bookers-action'] === '1') {
+        const input = await readObject(req);
+        const body = String(input?.body ?? '').trim().slice(0, 500);
+        if (!body) return json(res, 400, { error: 'Write a comment first.' });
+        const authorName = session.role === 'admin'
+          ? session.subject
+          : (settingsRepo.getMember(Number(session.subject))?.display_name || settingsRepo.getMember(Number(session.subject))?.name || 'Family');
+        const comment = commentRepo.add(photoId, authorName, session.role, body);
+        return json(res, 201, comment);
+      }
+      return json(res, 405, { error: 'Method unavailable.' });
+    }
+
+    const deleteComment = url.pathname.match(/^\/api\/photos\/[a-f0-9-]{36}\/comments\/(\d+)$/);
+    if (deleteComment && req.method === 'DELETE') {
+      if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+      return commentRepo.remove(Number(deleteComment[1]))
+        ? json(res, 200, {}) : json(res, 404, { error: 'Comment not found.' });
     }
 
     // Admin routes
@@ -273,8 +313,14 @@ export function createPhotoController(photoRepo, travelRepo, settingsRepo, json)
 
     // GET /api/admin/photos
     if (req.method === 'GET') {
-      return json(res, 200, photoRepo.listForAdmin().map(({ place_id: placeId, ...photo }) => ({
+      const rows = photoRepo.listForAdmin();
+      const mailboxItems = mailboxRepo?.listForAdmin() ?? [];
+      const allItems = [...rows.map(({ place_id: placeId, ...photo }) => ({
         ...photo, place: travelRepo.getPlace(placeId),
+      })), ...mailboxItems];
+      const counts = commentRepo.countByPhoto(allItems.map(r => r.id));
+      return json(res, 200, allItems.map(item => ({
+        ...item, commentCount: counts[item.id] || 0,
       })));
     }
 

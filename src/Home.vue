@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ArrowRight, Check, ChevronLeft, ChevronRight, Download, House, Image, Mail, MailOpen, Map as MapIcon, MapPin, Moon, Play, Sun, Video } from 'lucide-vue-next';
+import { ArrowRight, Check, ChevronLeft, ChevronRight, Download, House, Image, Mail, MailOpen, Map as MapIcon, MapPin, MessageCircle, Moon, Play, Send, Sun, Video, X } from 'lucide-vue-next';
 import { memories, photo, still, texas, thailand, travelDemoMemories } from './demo';
 
 import type { Memory } from './demo';
@@ -411,8 +411,124 @@ watch(albums, list => {
   if (view.value === 'album' && openAlbumKey.value !== 'special memories' && !list.some(album => album.key === openAlbumKey.value)) view.value = 'albums';
 });
 function viewerKey(event: KeyboardEvent) {
+  if (event.target instanceof HTMLInputElement) return;
   if (event.key === 'ArrowRight') stepViewer(1);
   else if (event.key === 'ArrowLeft') stepViewer(-1);
+}
+
+// Comments
+interface Comment { id: number; author_name: string; author_role: string; body: string; created: string }
+const comments = ref<Comment[]>([]);
+const commentsOpen = ref(false);
+const commentText = ref('');
+const commentSending = ref(false);
+const commentError = ref('');
+const commentEndpoint = computed(() => {
+  const img = viewerImage.value;
+  const photoMatch = img.match(/\/api\/photos\/([a-f0-9-]{36})/);
+  if (photoMatch) return `/api/photos/${photoMatch[1]}/comments`;
+  const mailboxMatch = img.match(/\/api\/mailbox\/attachments\/(\d+)/);
+  if (mailboxMatch) return `/api/mailbox/attachments/${mailboxMatch[1]}/comments`;
+  return '';
+});
+
+watch(viewerImage, async (image) => {
+  comments.value = [];
+  commentsOpen.value = false;
+  commentText.value = '';
+  commentError.value = '';
+  if (!image || !commentEndpoint.value) return;
+  try {
+    const res = await fetch(sitePath(commentEndpoint.value), { credentials: 'include' });
+    if (!res.ok) throw new Error();
+    const thread: Comment[] = await res.json();
+    if (viewerImage.value === image) {
+      comments.value = thread;
+      if (viewed.value) viewed.value.commentCount = thread.length;
+    }
+  } catch {
+    if (viewerImage.value === image) commentError.value = 'Comments could not load.';
+  }
+});
+
+async function postComment() {
+  const endpoint = commentEndpoint.value;
+  if (!endpoint || !commentText.value.trim() || commentSending.value) return;
+  commentError.value = '';
+  commentSending.value = true;
+  try {
+    const res = await fetch(sitePath(endpoint), {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-Bookers-Action': '1' },
+      body: JSON.stringify({ body: commentText.value.trim() }),
+    });
+    if (!res.ok) throw new Error();
+    const comment: Comment = await res.json();
+    if (commentEndpoint.value === endpoint) {
+      comments.value.push(comment);
+      commentText.value = '';
+      const memory = viewed.value;
+      if (memory) memory.commentCount = (memory.commentCount ?? 0) + 1;
+    }
+  } catch {
+    if (commentEndpoint.value === endpoint) commentError.value = 'Could not send your comment. Try again.';
+  } finally { commentSending.value = false; }
+}
+
+function commentTime(created: string) {
+  const d = new Date(created);
+  const now = new Date();
+  const diff = now.getTime() - d.getTime();
+  if (diff < 60_000) return 'just now';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+// Comment notifications
+interface CommentNotification { id: number; photo_id: string; author_name: string; body: string; created: string }
+const commentNotification = ref<CommentNotification | null>(null);
+const pendingCommentNotifications = ref<CommentNotification[]>([]);
+let lastCommentId = 0;
+const commentCheckStart = new Date().toISOString();
+let commentTimer: number;
+let checkingComments = false;
+
+async function checkNewComments() {
+  if (!memberId || document.hidden || checkingComments) return;
+  checkingComments = true;
+  try {
+    const query = new URLSearchParams({ memberId: String(memberId), since: commentCheckStart, afterId: String(lastCommentId) });
+    const res = await fetch(sitePath(`/api/photos/recent-comments?${query}`), { credentials: 'include' });
+    if (!res.ok) return;
+    const recent: CommentNotification[] = await res.json();
+    if (recent.length) {
+      lastCommentId = recent[recent.length - 1].id;
+      pendingCommentNotifications.value.push(...recent);
+      commentNotification.value ??= pendingCommentNotifications.value.shift() ?? null;
+    }
+  } catch { /* retry on the next check */ }
+  finally { checkingComments = false; }
+}
+
+function dismissCommentNotification() {
+  commentNotification.value = pendingCommentNotifications.value.shift() ?? null;
+}
+
+async function openCommentedPhoto() {
+  const note = commentNotification.value;
+  if (!note) return;
+  await Promise.all([refreshFamilyPhotos(), refreshMailboxArchive(true)]);
+  const path = note.photo_id.startsWith('mailbox:')
+    ? `/api/mailbox/attachments/${note.photo_id.slice(8)}`
+    : `/api/photos/${note.photo_id}`;
+  const memory = libraryMemories.value.find(item => item.image.split('?')[0] === path);
+  dismissCommentNotification();
+  if (!memory) return;
+  exitIdle();
+  showAlbum('');
+  await openViewer(memory.image);
+  commentsOpen.value = true;
 }
 
 const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -710,6 +826,9 @@ onMounted(() => {
   if (!travelDemo) void refreshTravelSettings();
   refreshDashboard();
   feedTimer = window.setInterval(refreshDashboard, 10000);
+  commentTimer = window.setInterval(checkNewComments, 10000);
+  void checkNewComments();
+  document.addEventListener('visibilitychange', checkNewComments);
   document.addEventListener('visibilitychange', refreshDashboard);
   document.addEventListener('visibilitychange', handleVisibilityForWakeLock);
   clockTimer = window.setInterval(() => { now.value = new Date(Date.now() + clockOffset); }, 1000);
@@ -723,6 +842,8 @@ onUnmounted(() => {
   if (pushSupported) navigator.serviceWorker.removeEventListener('message', openMailboxFromNotification);
   feedRequest.abort();
   window.clearInterval(feedTimer);
+  window.clearInterval(commentTimer);
+  document.removeEventListener('visibilitychange', checkNewComments);
   document.removeEventListener('visibilitychange', refreshDashboard);
   document.removeEventListener('visibilitychange', handleVisibilityForWakeLock);
   window.clearInterval(clockTimer);
@@ -751,6 +872,19 @@ onUnmounted(() => {
         <button :disabled="callQuietHours" :title="callQuietHours ? 'Available after 7 AM' : ''" @click="callZ()"><Video /> Call Z</button>
       </div>
     </aside>
+
+    <Transition name="toast">
+      <div v-if="commentNotification" class="comment-toast">
+        <button type="button" class="comment-toast-open" @click="openCommentedPhoto">
+          <MessageCircle aria-hidden="true" />
+          <span><strong>{{ commentNotification.author_name }} commented</strong><span>{{ commentNotification.body }}</span></span>
+        </button>
+        <button type="button" class="toast-dismiss" aria-label="Dismiss comment notification" @click="dismissCommentNotification">
+          <X aria-hidden="true" />
+        </button>
+        <span class="comment-announcement" role="status">New comment from {{ commentNotification.author_name }}</span>
+      </div>
+    </Transition>
 
     <main v-if="view === 'home'">
       <header class="top">
@@ -932,7 +1066,26 @@ onUnmounted(() => {
               <Download aria-hidden="true" /> Download video
             </a>
           </div>
+          <button v-if="commentEndpoint" type="button" class="viewer-comments-toggle" :aria-expanded="commentsOpen" aria-controls="viewer-comments" @click="commentsOpen = !commentsOpen">
+            <MessageCircle aria-hidden="true" />
+            {{ commentsOpen ? 'Hide comments' : comments.length ? `${comments.length} comment${comments.length === 1 ? '' : 's'}` : 'Comment' }}
+          </button>
         </footer>
+        <section v-if="commentEndpoint" v-show="commentsOpen" id="viewer-comments" class="viewer-comments" aria-label="Comments">
+          <ul v-if="comments.length" class="comment-list">
+            <li v-for="c in comments" :key="c.id" :class="{ 'comment-admin': c.author_role === 'admin' }">
+              <strong>{{ c.author_name }}</strong>
+              <span class="comment-time">{{ commentTime(c.created) }}</span>
+              <p>{{ c.body }}</p>
+            </li>
+          </ul>
+          <p v-else-if="!commentError" class="comment-empty">No comments yet.</p>
+          <p v-if="commentError" class="comment-error" role="alert">{{ commentError }}</p>
+          <form class="comment-form" @submit.prevent="postComment">
+            <input v-model="commentText" type="text" aria-label="Write a comment" placeholder="Write a comment…" maxlength="500" :disabled="commentSending" />
+            <button type="submit" :disabled="!commentText.trim() || commentSending" aria-label="Send comment"><Send /></button>
+          </form>
+        </section>
       </template>
     </dialog>
 

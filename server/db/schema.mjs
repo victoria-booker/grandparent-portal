@@ -111,6 +111,16 @@ function createTables(db) {
       PRIMARY KEY (photo_id, member_id)
     );
 
+    CREATE TABLE IF NOT EXISTS photo_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      photo_id TEXT NOT NULL,
+      author_name TEXT NOT NULL,
+      author_role TEXT NOT NULL DEFAULT 'tablet',
+      body TEXT NOT NULL,
+      created TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_comments_target ON photo_comments(photo_id);
+
     -- Mailbox
     CREATE TABLE IF NOT EXISTS mailbox_notes (
       id INTEGER PRIMARY KEY,
@@ -350,6 +360,20 @@ const migrations = [
       db.exec('ALTER TABLE family_settings ADD COLUMN call_z_photo_source BLOB');
       db.exec('ALTER TABLE family_settings ADD COLUMN call_z_photo_x INTEGER NOT NULL DEFAULT 50 CHECK(call_z_photo_x BETWEEN 0 AND 100)');
       db.exec('ALTER TABLE family_settings ADD COLUMN call_z_photo_y INTEGER NOT NULL DEFAULT 50 CHECK(call_z_photo_y BETWEEN 0 AND 100)');
+    },
+  },
+  {
+    name: 'photo_comments',
+    run(db) {
+      db.exec(`CREATE TABLE IF NOT EXISTS photo_comments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        photo_id TEXT NOT NULL,
+        author_name TEXT NOT NULL,
+        author_role TEXT NOT NULL DEFAULT 'tablet',
+        body TEXT NOT NULL,
+        created TEXT NOT NULL DEFAULT (datetime('now'))
+      )`);
+      db.exec('CREATE INDEX IF NOT EXISTS idx_comments_target ON photo_comments(photo_id)');
     },
   },
 ];

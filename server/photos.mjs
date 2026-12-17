@@ -8,6 +8,7 @@ import { createMailboxPushRepository } from './db/mailbox-push-repo.mjs';
 import { createMailboxPushController } from './controllers/mailbox-push-controller.mjs';
 import { createMailboxPush } from './services/mailbox-push.mjs';
 import { createTravelRepository } from './db/travel-repo.mjs';
+import { createCommentRepository } from './db/comment-repo.mjs';
 import { createSessionController } from './controllers/session-controller.mjs';
 import { json } from './http-utils.mjs';
 import { createPhotoController } from './controllers/photo-controller.mjs';
@@ -33,15 +34,16 @@ export function photoApi(path, { https = false, cookiePath = '/', whatsapp, ...m
     const mailboxRepo = createMailboxRepository(db);
     const mailboxPushRepo = createMailboxPushRepository(db);
     const travelRepo = createTravelRepository(db);
+    const commentRepo = createCommentRepository(db);
 
     sessionCtrl = createSessionController(sessionRepo, { https, cookiePath });
-    photoCtrl = createPhotoController(photoRepo, travelRepo, settingsRepo, json);
+    photoCtrl = createPhotoController(photoRepo, travelRepo, settingsRepo, commentRepo, json, mailboxRepo);
     settingsCtrl = createSettingsController(settingsRepo, json, {
       callNumber: whatsapp?.apiKey ? '' : '',
     });
     const mailboxPush = createMailboxPush(mailboxPushRepo);
     mailboxPushCtrl = createMailboxPushController(mailboxPushRepo, mailboxPush, json);
-    mailboxCtrl = createMailboxController(mailboxRepo, json, mailboxPush.notify);
+    mailboxCtrl = createMailboxController(mailboxRepo, json, mailboxPush.notify, commentRepo, settingsRepo);
     travelCtrl = createTravelController(travelRepo, json, mapOptions);
 
     sendToPhone = phoneDelivery(whatsapp ?? whatsappConfig({}));

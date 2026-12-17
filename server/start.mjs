@@ -11,6 +11,7 @@ import { createMailboxPushController } from './controllers/mailbox-push-controll
 import { createMailboxPush } from './services/mailbox-push.mjs';
 import { createMailboxRepository } from './db/mailbox-repo.mjs';
 import { createTravelRepository } from './db/travel-repo.mjs';
+import { createCommentRepository } from './db/comment-repo.mjs';
 import { createSessionController } from './controllers/session-controller.mjs';
 import { json } from './http-utils.mjs';
 import { createPhotoController } from './controllers/photo-controller.mjs';
@@ -42,17 +43,18 @@ const settingsRepo = createSettingsRepository(db);
 const mailboxRepo = createMailboxRepository(db);
 const mailboxPushRepo = createMailboxPushRepository(db);
 const travelRepo = createTravelRepository(db);
+const commentRepo = createCommentRepository(db);
 
 // --- Controllers ---
 const cookiePath = base ? base + '/' : '/';
 const sessionCtrl = createSessionController(sessionRepo, { https, cookiePath });
-const photoCtrl = createPhotoController(photoRepo, travelRepo, settingsRepo, json);
+const photoCtrl = createPhotoController(photoRepo, travelRepo, settingsRepo, commentRepo, json, mailboxRepo);
 const settingsCtrl = createSettingsController(settingsRepo, json, {
   callNumber: process.env.BOOKERS_YCLOUD_SENDER?.trim() || '',
 });
 const mailboxPush = createMailboxPush(mailboxPushRepo);
 const mailboxPushCtrl = createMailboxPushController(mailboxPushRepo, mailboxPush, json);
-const mailboxCtrl = createMailboxController(mailboxRepo, json, mailboxPush.notify);
+const mailboxCtrl = createMailboxController(mailboxRepo, json, mailboxPush.notify, commentRepo, settingsRepo);
 const travelCtrl = createTravelController(travelRepo, json, {
   geocoderUrl: process.env.BOOKERS_GEOCODER_URL,
   tileUrl: process.env.BOOKERS_MAP_TILES,

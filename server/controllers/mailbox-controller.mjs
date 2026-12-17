@@ -78,21 +78,45 @@ async function receiveAttachments(req, directory) {
   return { ...fields, files, error };
 }
 
-export function createMailboxController(mailboxRepo, json, notify = async () => {}) {
+export function createMailboxController(mailboxRepo, json, notify = async () => {}, commentRepo = null, settingsRepo = null) {
   const uploads = createMailboxUploads(json);
   return async (req, res, url, session, mediaFolder) => {
     if (url.pathname.startsWith('/api/admin/mailbox/uploads')) return uploads.handle(req, res, url, session, mediaFolder);
     const memberId = session.role === 'tablet' ? Number(session.subject) : null;
     const attachment = /^\/api\/mailbox\/attachments\/(\d+)$/.exec(url.pathname);
+    const attachmentComment = /^\/api\/mailbox\/attachments\/(\d+)\/comments$/.exec(url.pathname);
+
+    if (attachmentComment && commentRepo) {
+      const attId = Number(attachmentComment[1]);
+      const target = memberId ? mailboxRepo.getAttachmentForMember(attId, memberId) : mailboxRepo.getAttachment(attId);
+      if (!target) return json(res, 404, { error: 'Attachment unavailable.' });
+      const commentKey = `mailbox:${attId}`;
+      if (req.method === 'GET') {
+        return json(res, 200, commentRepo.listForPhoto(commentKey));
+      }
+      if (req.method === 'POST' && req.headers['x-bookers-action'] === '1') {
+        const input = await readObject(req);
+        const body = String(input?.body ?? '').trim().slice(0, 500);
+        if (!body) return json(res, 400, { error: 'Write a comment first.' });
+        const authorName = session.role === 'admin'
+          ? session.subject
+          : (settingsRepo?.getMember(Number(session.subject))?.display_name || settingsRepo?.getMember(Number(session.subject))?.name || 'Family');
+        const comment = commentRepo.add(commentKey, authorName, session.role, body);
+        return json(res, 201, comment);
+      }
+      return json(res, 405, { error: 'Method unavailable.' });
+    }
 
     if ((url.pathname === '/api/mailbox' && req.method === 'GET') ||
         (attachment && ['GET', 'HEAD'].includes(req.method))) {
       const id = memberId ?? Number(url.searchParams.get('memberId'));
-      if (!id) return json(res, 400, { error: 'Choose a family member.' });
+      if (!id && session.role !== 'admin') return json(res, 400, { error: 'Choose a family member.' });
       if (memberId && id !== memberId) return json(res, 403, { error: 'This account cannot open that mailbox.' });
 
       if (attachment) {
-        const att = mailboxRepo.getAttachmentForMember(Number(attachment[1]), id);
+        const att = id
+          ? mailboxRepo.getAttachmentForMember(Number(attachment[1]), id)
+          : mailboxRepo.getAttachment?.(Number(attachment[1]));
         if (!att) return json(res, 404, { error: 'Attachment unavailable.' });
         const target = att.file_path ? join(mediaFolder, att.file_path) : null;
         const info = target ? await stat(target).catch(() => null) : null;
