@@ -23,6 +23,7 @@ export type Memory = Photo & {
   sender: string;
   orientation?: 'portrait' | 'landscape';
   companion?: Photo;
+  commentCount?: number;
 };
 
 export const still = (memory: Memory) => memory.thumb ?? (memory.kind === 'video' ? '' : memory.image);

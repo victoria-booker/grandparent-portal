@@ -34,6 +34,11 @@ export function createMailboxRepository(db) {
       `).get(attachmentId, memberId);
     },
 
+    getAttachment(attachmentId) {
+      return db.prepare('SELECT mime, name, file_path, length(bytes) AS size FROM mailbox_attachments WHERE id = ?')
+        .get(attachmentId);
+    },
+
     getAttachmentBlob(attachmentId, start, length) {
       return db.prepare('SELECT substr(bytes, ?, ?) AS bytes FROM mailbox_attachments WHERE id = ?')
         .get(start + 1, length, attachmentId)?.bytes;
@@ -68,6 +73,38 @@ export function createMailboxRepository(db) {
 
     deleteNote(noteId) {
       return db.prepare('DELETE FROM mailbox_notes WHERE id = ?').run(noteId).changes > 0;
+    },
+
+    listForAdmin() {
+      const notes = db.prepare('SELECT id, sender, subject, message, created FROM mailbox_notes ORDER BY id DESC').all();
+      const attachments = db.prepare('SELECT id, name, mime, note_id FROM mailbox_attachments ORDER BY id').all();
+      const recipients = db.prepare(`
+        SELECT nr.note_id, fm.id AS member_id, fm.name
+        FROM note_recipients nr JOIN family_members fm ON fm.id = nr.member_id
+      `).all();
+      const attByNote = new Map();
+      for (const { note_id, ...a } of attachments) {
+        if (!attByNote.has(note_id)) attByNote.set(note_id, []);
+        attByNote.get(note_id).push(a);
+      }
+      const recByNote = new Map();
+      for (const { note_id, ...r } of recipients) {
+        if (!recByNote.has(note_id)) recByNote.set(note_id, []);
+        recByNote.get(note_id).push(r);
+      }
+      return notes.flatMap(note =>
+        (attByNote.get(note.id) ?? []).map(att => ({
+          id: `mailbox:${att.id}`,
+          caption: note.subject || 'Special message',
+          sender: note.sender,
+          album: 'Special Memories',
+          location: '',
+          created: note.created,
+          kind: att.mime.startsWith('video/') ? 'video' : 'photo',
+          has_thumb: 0,
+          recipients: recByNote.get(note.id) ?? [],
+        })),
+      );
     },
 
     listMembers() {

@@ -321,7 +321,7 @@ dialog.viewer {
   background: #101218;
   color: #f5f7fb;
 }
-dialog.viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+dialog.viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; }
 .viewer header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 1rem 1.25rem; }
 .viewer header span, .viewer footer span { color: #c9d1de; }
 .viewer button {
@@ -381,6 +381,54 @@ dialog.viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) aut
   background: var(--action);
   color: #fff;
 }
+
+.viewer .viewer-comments-toggle {
+  justify-self: center;
+  background: transparent;
+  color: #d9e3ef;
+}
+.viewer .viewer-comments-toggle:is(:hover, [aria-expanded="true"]) { background: #252c3a; }
+.viewer-comments {
+  width: min(100%, 38rem);
+  margin: 0 auto;
+  padding: .75rem clamp(.75rem, 3vw, 1.25rem) max(.75rem, env(safe-area-inset-bottom));
+  border-top: 1px solid #ffffff26;
+}
+.comment-list {
+  list-style: none;
+  margin: 0 0 .75rem;
+  padding: 0;
+  max-height: min(24dvh, 13rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.comment-list li {
+  padding: .6rem .75rem;
+  border-radius: .75rem;
+  background: #ffffff0d;
+}
+.comment-list li + li { margin-top: .4rem; }
+.comment-time { color: #b4c4d5; font-size: .8rem; margin-inline-start: .5rem; }
+.comment-list p { margin-top: .25rem; line-height: 1.4; overflow-wrap: anywhere; }
+.comment-empty, .comment-error { margin: 0 0 .75rem; color: #b4c4d5; }
+.comment-error { color: #ffb5bf; }
+.comment-form { display: flex; gap: .5rem; }
+.comment-form input {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  padding: .5rem .75rem;
+  border: 1px solid #ffffff38;
+  border-radius: .75rem;
+  background: #ffffff0d;
+  color: inherit;
+  font: inherit;
+  font-size: max(16px, 1rem);
+}
+.comment-form input::placeholder { color: #b4c4d5; }
+.comment-form input:focus-visible { outline: 2px solid #f5a93b; outline-offset: 2px; }
+.viewer .comment-form button { background: var(--action); padding: .5rem; }
+.viewer .comment-form button:disabled { opacity: .5; cursor: default; }
 
 dialog.viewer:focus-visible { outline: none; }
 
@@ -716,3 +764,41 @@ dialog .mailbox-more {
   color: #fff;
 }
 [aria-pressed="true"] .album-select-mark { background: var(--action); }
+
+/* Comment notification toast */
+.comment-toast {
+  position: fixed;
+  top: max(1rem, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+  width: min(calc(100% - 2rem), 28rem);
+  padding: .4rem;
+  border-radius: .9rem;
+  background: var(--sidebar);
+  color: #fff;
+  box-shadow: 0 4px 20px #0005;
+  font-size: 1rem;
+}
+.comment-toast button { background: transparent; border-radius: .65rem; }
+.comment-toast button:hover { background: #ffffff20; }
+.comment-toast-open {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  flex: 1;
+  min-width: 0;
+  padding: .55rem;
+  text-align: left;
+}
+.comment-toast-open strong, .comment-toast-open span span { display: block; }
+.comment-toast-open > span { min-width: 0; overflow-wrap: anywhere; }
+.comment-toast-open span span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toast-dismiss { display: grid; place-items: center; width: 44px; height: 44px; flex: none; }
+.comment-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.toast-enter-active, .toast-leave-active { transition: opacity .3s, transform .3s; }
+.toast-enter-from, .toast-leave-to { opacity: 0; transform: translateX(-50%) translateY(-1rem); }
+.toast-enter-to, .toast-leave-from { opacity: 1; transform: translateX(-50%) translateY(0); }
