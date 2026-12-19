@@ -1,5 +1,29 @@
 # Production readiness review
 
+## Latest independent re-review
+
+- **Review date:** 2026-12-19
+- **Verdict:** **Changes Required — not approved for merge or cutover**
+- **Reviewed implementation:** `feature/coolify-deployment` at
+  `8bc7b0eea4afb60f3e5dd797cb5e97c2d41e64db`
+- **`main`:** still `91aad7dbbccf9ff2e4d935046263ade8ca7c59a4`; it does not
+  contain the standalone deployment implementation.
+- **Latest CI:** [run 50527448901](https://github.com/victoria-booker/grandparent-portal/actions/runs/50527448901)
+  on the reviewed feature SHA.
+
+Victoria and Bobby, the five Medium findings from the initial review are
+corrected in the feature branch and supported by targeted tests. The build,
+API/repository suite, Docker image, health check, persistence check, and
+fixture restore rehearsal all passed in CI. The overall workflow nevertheless
+failed: two browser tests still fail against existing UI behavior, leaving
+those checks red. No production Coolify deployment, real-backup restore, live
+provider call, or physical-tablet behavior was verified. The historical review
+and its original finding evidence follow; the re-review disposition and
+current recommendation are at the end of this document. One Low finding
+remains open; one Low finding is deferred and one accepted limitation remains.
+
+## Initial review of `main` (historical)
+
 **Review date:** 2026-12-19  
 **Overall verdict:** **Changes Required**  
 **Reviewed main commit:** `91aad7dbbccf9ff2e4d935046263ade8ca7c59a4`
@@ -329,3 +353,144 @@ browser E2E suite, Docker build, health check, and a restore rehearsal using a
 copy of the backup. Keep the Render retirement as a deliberate post-cutover
 step, and retain a verified rollback snapshot until the restored portal has
 been checked by the owners.
+
+## Re-review evidence and current dispositions
+
+### Findings
+
+| ID | Severity | Current disposition |
+| --- | --- | --- |
+| PR-M-01 | Medium | **Corrected and independently verified** in the feature branch. |
+| PR-M-02 | Medium | **Corrected and independently verified** in the feature branch. |
+| PR-M-03 | Medium | **Corrected in code and tests**; actual Coolify proxy addressing remains unverified. |
+| PR-M-04 | Medium | **Corrected in code and tests**; live cross-origin behavior was not exercised. |
+| PR-M-05 | Medium | **Corrected and fixture-tested**; actual volume and production backup remain unverified. |
+| PR-L-01 | Low | **Deferred by the recorded cutover decision**; Render automation remains active. |
+| PR-L-02 | Low | **Accepted operational limitation**; single replica and upload retry are documented. |
+| PR-L-03 | Low | **Open**; latest CI run fails on two browser-test assertions. |
+
+#### PR-M-01 — Picture-frame settings
+
+The tablet now loads per-member frame settings from `/api/settings` and uses
+the configured idle delay, photo interval, source, and transition. The
+administrator write path validates settings, persists the frontend's snake
+case fields, and reports rejected saves instead of silently displaying an
+unsaved value. API tests cover validation and profile isolation; the new frame
+browser tests passed in the reviewed CI run.
+
+#### PR-M-02 — Web Push contact
+
+The production server refuses to start on a non-loopback host without a valid
+`BOOKERS_PUBLIC_URL`; malformed public URLs and push subjects are rejected.
+When push is disabled in local development, the API reports that state and
+does not send. Configuration and behavior are covered by API tests. Live
+delivery to Apple/Google push services was not tested.
+
+#### PR-M-03 — Sign-in throttling behind the proxy
+
+The limiter uses `cf-connecting-ip` only when configured and when the socket
+peer is loopback or a private-network address; invalid header values and
+public peers fall back to the socket address. Tests exercise those cases and
+two visitor buckets. The Coolify proxy's actual peer address and forwarded
+header were not available to inspect. The trust boundary includes any private
+peer, not only a specifically identified proxy; keep the application
+unpublished except through the intended tunnel/proxy and verify this after
+deployment.
+
+#### PR-M-04 — Administrator request protections
+
+The member-create and frame-settings writes now require both the custom
+`X-Bookers-Upload: 1` header and JSON content type. Tests reject missing or
+wrong request metadata and verify that settings remain unchanged. The server
+does not grant CORS preflights. No live browser cross-origin test was run.
+
+#### PR-M-05 — Backup restoration
+
+The verifier checks the archive layout, SQLite integrity (including a
+present WAL), required portal tables, and referenced video/Special Delivery
+files before restore. The restore script checks that the target volume and
+image exist and that no running container uses the volume, saves and verifies
+the current contents, stages the new files, and verifies the restored data.
+CI successfully built the image and rehearsed restore/refusal cases using a
+fixture Docker volume. This does **not** establish that the real 47 MB backup
+restores correctly into the actual Coolify volume.
+
+#### PR-L-03 — Browser E2E checks remain red
+
+**Evidence:** The latest workflow run on the reviewed SHA completed with
+failure. The API/repository job reports 154/154 passing tests; the container
+job, including image build, health, persistence, restore refusal, and restore
+rehearsal, passed. The browser step reports 75 tests: 73 passed, 1 failed,
+and 1 cancelled.
+
+**Reproduction in the CI log:**
+
+- `test/e2e/mailbox.test.mjs:109` requires a button named `Save photo`.
+  `SavePhotoButton.vue` renders the fallback link `Open photo to save` when
+  Web Share is unavailable; the failing headless browser does not expose that
+  API.
+- `test/e2e/profile-photo.test.mjs` waits for the obsolete button label
+  `Call Z profile photo` and then for `Shown above Call Z on every family
+  tablet.` The current administrator UI uses `Profile Picture` and
+  `Photo above Call Z button on every family tablet.` The setup timeout also
+  causes the test to be reported as cancelled.
+
+The affected E2E files and `SavePhotoButton.vue` are unchanged from `main`;
+the corresponding labels in `Admin.vue` are also unchanged by this feature
+branch. This is evidence that the failures are stale/platform-dependent tests,
+not evidence of a newly introduced application regression. The tests were not
+rerun on `main` in this environment.
+
+**Impact:** The required verification workflow remains red, so a green
+regression gate cannot currently support merge approval. The profile-photo
+browser scenario is not independently verified by this run.
+
+**Recommended correction:** Update the browser assertions to reflect the
+current profile-photo labels and to accept the appropriate save/open-photo
+control for the browser's Web Share capability. Rerun the complete workflow
+and require a green result before approval. No application code was changed
+as part of this review.
+
+### Independent verification
+
+The GitHub Actions run corresponds to commit
+`8bc7b0eea4afb60f3e5dd797cb5e97c2d41e64db`, which matches the reviewed
+feature branch head. Its build and API/repository job passed; its Docker
+image/health/restore job passed; its browser test job failed as detailed in
+PR-L-03. The final workflow conclusion is therefore **failure**.
+
+Local `node`, `npm`, and `docker` executables are unavailable in this
+environment, so no local suite or image build was run. CI is the independent
+execution evidence for this re-review.
+
+### Recorded owner decisions and remaining limitations
+
+The [feature-branch remediation record](https://github.com/victoria-booker/grandparent-portal/blob/feature/coolify-deployment/docs/production-readiness-remediation.md)
+documents these decisions: one application replica; validate backup and
+volume before restore; require the production URL; retain Render until
+successful cutover; defer offline loading after tablet restarts; and accept
+that interrupted uploads must be retried. These decisions are reflected here
+as recorded, not independently tested.
+
+Still unverified:
+
+- The live Coolify application, actual named volume, mount ownership, health
+  monitoring, and Cloudflare Tunnel/proxy path.
+- Restore and rollback using a copy of the real backup on the actual Coolify
+  volume; the backup itself was not available to this reviewer.
+- Whether the Coolify proxy address is private and that
+  `cf-connecting-ip` is preserved as expected.
+- Live Web Push and WhatsApp/YCloud/Meta delivery; no family notification or
+  message was sent.
+- Physical tablet layout, accessibility, wake-lock, long-running kiosk
+  behavior, and recovery after network/power interruption.
+
+### Current production recommendation
+
+**Do not approve merge or production cutover yet.** First resolve PR-L-03 and
+obtain a green full CI run. Then rehearse the real backup restoration on the
+Coolify server using a copy, confirm the `/data` mount and health status, and
+have the owners verify sign-in, paired tablets, media, WhatsApp configuration,
+and notifications without sending test messages to family. Keep Render
+available until those checks pass; set its public URL before any merge that
+deploys there. Retire Render only after the recorded cutover criteria are met.
