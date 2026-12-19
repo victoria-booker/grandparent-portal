@@ -24,7 +24,7 @@ describe('schema — fresh database', () => {
     assert.deepEqual(tables, [
       'access_codes', 'admin_accounts', 'album_cover_images', 'albums', 'family_members', 'family_settings',
       'frame_settings', 'mailbox_attachments', 'mailbox_notes', 'note_recipients',
-      'photo_recipients', 'photos', 'schema_version', 'sessions', 'themes',
+      'photo_comments', 'photo_recipients', 'photos', 'schema_version', 'sessions', 'sqlite_sequence', 'themes',
       'travel_default', 'travel_geocode_cache', 'travel_places', 'travel_settings',
     ]);
   });
