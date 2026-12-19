@@ -15,8 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
@@ -26,19 +26,26 @@ jobs:
       - name: Type-check and build
         run: npm run build
       - name: API and repository tests
-        run: npm test
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee api.log
       - name: Browser tests
         env:
           CHROME_PATH: /usr/bin/google-chrome
-        run: npm run test:e2e
+        run: |
+          set -o pipefail
+          npm run test:e2e 2>&1 | tee e2e.log
+      - name: Report failing tests as annotations
+        if: failure()
+        run: node .github/scripts/annotate-failures.mjs api.log e2e.log
 
   container:
     name: Docker image, health check and restore rehearsal
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
@@ -82,7 +89,7 @@ jobs:
       - name: Data survives replacing the container
         run: |
           set -eu
-          docker exec gp node server/invite.mjs "CI Admin" > invite.txt
+          docker exec gp node server/invite.mjs Victoria > invite.txt
           docker rm -f gp
           docker run -d --name gp -v gp-data:/data -p 4173:4173 \
             -e BOOKERS_PUBLIC_URL=https://portal.example.com -e BOOKERS_CLIENT_IP_HEADER=cf-connecting-ip gp-portal:ci
