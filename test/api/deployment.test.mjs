@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -120,5 +120,29 @@ describe('public URL configuration', () => {
     for (const value of ['portal.example.com', 'http://portal.example.com', 'https://user:pw@portal.example.com', 'https://portal.example.com/?a=1']) {
       assert.throws(() => publicUrl({ BOOKERS_PUBLIC_URL: value }), /BOOKERS_PUBLIC_URL/, value);
     }
+  });
+});
+
+describe('stopping the server', () => {
+  // Windows cannot deliver SIGTERM to a Node process; the Linux CI job runs this.
+  it('closes the database on SIGTERM, leaving no -wal file in the data directory', { skip: process.platform === 'win32' && 'needs POSIX signals' }, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'bookers-stop-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const db = join(dir, 'photos.sqlite');
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('BOOKERS_')));
+    const child = spawn(process.execPath, [startScript], {
+      env: { ...env, PORT: '0', BOOKERS_HOST: '127.0.0.1', BOOKERS_HTTPS: '0', BOOKERS_PHOTO_DB: db }, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let output = '';
+    child.stdout.on('data', chunk => { output += chunk; });
+    child.stderr.on('data', chunk => { output += chunk; });
+    for (const started = Date.now(); !output.includes('listening'); await new Promise(r => setTimeout(r, 50))) {
+      if (Date.now() - started > 10000) throw new Error('Server did not start:\n' + output);
+    }
+    assert.ok(existsSync(db + '-wal'), 'the running server keeps a -wal file');
+    const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
+    child.kill('SIGTERM');
+    assert.deepEqual(await exited, { code: 0, signal: null });
+    assert.equal(existsSync(db + '-wal'), false);
   });
 });

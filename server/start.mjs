@@ -211,3 +211,12 @@ const server = createServer((req, res) => {
 });
 server.listen(port, host, () => console.log(`Bookers listening on ${host}:${port}`));
 
+// Close the database on stop (Coolify/Docker send SIGTERM) so /data holds one checkpointed file.
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.once(signal, () => {
+    server.close();
+    try { db.close(); } catch { /* already closed */ }
+    process.exit(0);
+  });
+}
+

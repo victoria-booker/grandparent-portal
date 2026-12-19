@@ -1,0 +1,147 @@
+name: Verify
+
+# Tests and container checks for pull requests and feature/review branches. Deploys nothing.
+on:
+  pull_request:
+  push:
+    branches: ['feature/**', 'review/**']
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: API, repository and browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install FFmpeg (for the video conversion test)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: npm ci
+      - name: Type-check and build
+        run: npm run build
+      - name: API and repository tests
+        run: npm test
+      - name: Browser tests
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: npm run test:e2e
+
+  container:
+    name: Docker image, health check and restore rehearsal
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      - name: Build the image
+        run: docker build -t gp-portal:ci .
+
+      - name: Refuses to start without BOOKERS_PUBLIC_URL (GP-OD-03)
+        run: |
+          set -u
+          if docker run --rm gp-portal:ci > start.log 2>&1; then
+            cat start.log; echo "Expected the container to refuse to start"; exit 1
+          fi
+          cat start.log
+          grep -q 'Set BOOKERS_PUBLIC_URL' start.log
+
+      - name: Starts with a volume and reports healthy
+        run: |
+          set -eu
+          docker volume create gp-data
+          docker run -d --name gp -v gp-data:/data -p 4173:4173 \
+            -e BOOKERS_PUBLIC_URL=https://portal.example.com -e BOOKERS_CLIENT_IP_HEADER=cf-connecting-ip gp-portal:ci
+          for i in $(seq 1 60); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' gp)" = healthy ] && break
+            sleep 2
+          done
+          docker inspect -f '{{.State.Health.Status}}' gp | grep -qx healthy || { docker logs gp; exit 1; }
+          curl -fsS http://127.0.0.1:4173/health | tee health.json
+          grep -q '"status":"ok"' health.json
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4173/api/photos)" = 401 ]
+
+      - name: Image runs as uid 1000 with FFmpeg (libx264, AAC) and FFprobe
+        run: |
+          set -eu
+          [ "$(docker exec gp id -u)" = 1000 ]
+          docker exec gp ffprobe -version | head -n1
+          docker exec gp sh -c 'ffmpeg -hide_banner -encoders 2>/dev/null' | grep -E ' libx264 | aac '
+          docker exec gp ls -l /data
+
+      - name: Data survives replacing the container
+        run: |
+          set -eu
+          docker exec gp node server/invite.mjs "CI Admin" > invite.txt
+          docker rm -f gp
+          docker run -d --name gp -v gp-data:/data -p 4173:4173 \
+            -e BOOKERS_PUBLIC_URL=https://portal.example.com -e BOOKERS_CLIENT_IP_HEADER=cf-connecting-ip gp-portal:ci
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:4173/health >/dev/null 2>&1 && break; sleep 1; done
+          docker exec gp node --input-type=module -e "
+            import { DatabaseSync } from 'node:sqlite';
+            const db = new DatabaseSync('/data/photos.sqlite');
+            const n = db.prepare(\"SELECT COUNT(*) AS n FROM access_codes WHERE role = 'admin'\").get().n;
+            if (n !== 1) { console.error('admin invite missing after container replacement'); process.exit(1); }
+            console.log('admin invite still present');"
+
+      - name: Make a fixture backup (snapshot plus a video file)
+        run: |
+          set -eu
+          mkdir -p fixture/bundle/media
+          node --input-type=module -e "
+            import { openDatabase } from './server/db/schema.mjs';
+            const db = openDatabase('fixture/source/photos.sqlite');
+            db.prepare(\"INSERT INTO family_members (name) VALUES ('Restore Marker')\").run();
+            db.prepare(\"INSERT INTO photos (id, mime, bytes, caption, sender, album, location, orientation, created, kind) VALUES ('ci-video', 'video/mp4', x'00', 'CI clip', 'CI', '', '', 'landscape', '2026-12-19T00:00:00Z', 'video')\").run();
+            db.close();"
+          BOOKERS_PHOTO_DB=fixture/source/photos.sqlite node server/backup.mjs fixture/bundle/photos.sqlite
+          echo video > fixture/bundle/media/ci-video
+          tar czf fixture/good.tgz -C fixture/bundle .
+          rm fixture/bundle/media/ci-video
+          tar czf fixture/missing-media.tgz -C fixture/bundle .
+
+      - name: Restore refuses while the application runs, for an unknown volume, and for a bad archive
+        run: |
+          set -u
+          sha_before=$(docker run --rm -v gp-data:/data:ro --entrypoint sha256sum gp-portal:ci /data/photos.sqlite)
+          if sh scripts/coolify-restore.sh fixture/good.tgz gp-data gp-portal:ci; then echo "ran while app was running"; exit 1; fi
+          docker stop gp && docker rm gp
+          if sh scripts/coolify-restore.sh fixture/good.tgz gp-dataa gp-portal:ci; then echo "accepted unknown volume"; exit 1; fi
+          if docker volume inspect gp-dataa >/dev/null 2>&1; then echo "created a stray volume"; exit 1; fi
+          if sh scripts/coolify-restore.sh fixture/missing-media.tgz gp-data gp-portal:ci; then echo "accepted incomplete backup"; exit 1; fi
+          sha_after=$(docker run --rm -v gp-data:/data:ro --entrypoint sha256sum gp-portal:ci /data/photos.sqlite)
+          [ "$sha_before" = "$sha_after" ] || { echo "volume changed by a refused restore"; exit 1; }
+          echo "All refusals left the volume unchanged"
+
+      - name: Restore rehearsal
+        run: |
+          set -eu
+          sh scripts/coolify-restore.sh fixture/good.tgz gp-data gp-portal:ci
+          ls fixture/gp-pre-restore-*.tgz
+          tar tzf fixture/gp-pre-restore-*.tgz | grep -q photos.sqlite
+          docker run -d --name gp -v gp-data:/data -p 4173:4173 \
+            -e BOOKERS_PUBLIC_URL=https://portal.example.com -e BOOKERS_CLIENT_IP_HEADER=cf-connecting-ip gp-portal:ci
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:4173/health >/dev/null 2>&1 && break; sleep 1; done
+          curl -fsS http://127.0.0.1:4173/health
+          docker exec gp node --input-type=module -e "
+            import { DatabaseSync } from 'node:sqlite';
+            const db = new DatabaseSync('/data/photos.sqlite');
+            const marker = db.prepare(\"SELECT COUNT(*) AS n FROM family_members WHERE name = 'Restore Marker'\").get().n;
+            const invites = db.prepare(\"SELECT COUNT(*) AS n FROM access_codes WHERE role = 'admin'\").get().n;
+            if (marker !== 1 || invites !== 0) { console.error({ marker, invites }); process.exit(1); }
+            console.log('restored data is live; previous data replaced');"
+          docker exec gp ls -ln /data /data/media
+
+      - name: Container logs
+        if: always()
+        run: docker logs gp 2>&1 | tail -n 50 || true
