@@ -109,17 +109,11 @@ export function createSettingsRepository(db) {
       return row;
     },
 
-    updateFrameSettings(memberId, data) {
-      const current = this.getFrameSettings(memberId);
-      if (!current) {
-        db.prepare('INSERT INTO frame_settings (member_id) VALUES (?)').run(memberId);
-      }
-      const activateAfter = data.activateAfter !== undefined ? Number(data.activateAfter) : (current?.activate_after ?? 300);
-      const timePerPhoto = data.timePerPhoto !== undefined ? Number(data.timePerPhoto) : (current?.time_per_photo ?? 8);
-      const photoSource = data.photoSource !== undefined ? String(data.photoSource).slice(0, 20) : (current?.photo_source ?? 'all');
-      const transition = data.transition !== undefined ? String(data.transition).slice(0, 20) : (current?.transition ?? 'crossfade');
+    // `frame` must already be validated (see frameSettingsInput in the settings controller).
+    updateFrameSettings(memberId, frame) {
+      this.getFrameSettings(memberId);
       db.prepare('UPDATE frame_settings SET activate_after = ?, time_per_photo = ?, photo_source = ?, transition = ? WHERE member_id = ?')
-        .run(activateAfter, timePerPhoto, photoSource, transition, memberId);
+        .run(frame.activate_after, frame.time_per_photo, frame.photo_source, frame.transition, memberId);
       return this.getFrameSettings(memberId);
     },
 

@@ -98,7 +98,7 @@ describe('SettingsRepository', () => {
       const members = ctx.repo.listMembers();
       const member = members[0];
       const updated = ctx.repo.updateFrameSettings(member.id, {
-        activateAfter: 60, timePerPhoto: 12,
+        ...ctx.repo.getFrameSettings(member.id), activate_after: 60, time_per_photo: 12,
       });
       assert.equal(updated.activate_after, 60);
       assert.equal(updated.time_per_photo, 12);
@@ -110,7 +110,7 @@ describe('SettingsRepository', () => {
     it('returns combined settings for a tablet', () => {
       const v = ctx.repo.listMembers().find(m => m.name === 'Granny V');
       assert.ok(v, 'Granny V should exist for bundle test');
-      ctx.repo.updateFrameSettings(v.id, {});
+      ctx.repo.getFrameSettings(v.id);
       const bundle = ctx.repo.getSettingsForTablet(v.id);
       assert.equal(typeof bundle.displayName, 'string');
       assert.ok(bundle.theme, 'Granny V should have a theme');

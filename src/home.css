@@ -478,6 +478,16 @@ dialog.viewer:focus-visible { outline: none; }
   from { opacity: 0; transform: scale(1.03); }
   to   { opacity: 1; transform: scale(1); }
 }
+/* Transition chosen per member in Admin → Picture Frame (crossfade is the default above). */
+.idle-frame[data-transition="slide"] img { animation: frame-photo-slide .7s ease-out; }
+.idle-frame[data-transition="none"] img { animation: none; }
+@keyframes frame-photo-slide {
+  from { opacity: .4; transform: translateX(8%); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .idle-frame[data-transition="slide"] img { animation: frame-photo-in .9s ease-out; }
+}
 .frame-fade-enter-active { transition: opacity .6s ease; }
 .frame-fade-leave-active { transition: opacity .3s ease; }
 .frame-fade-enter-from, .frame-fade-leave-to { opacity: 0; }

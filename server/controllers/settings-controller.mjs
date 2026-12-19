@@ -14,6 +14,37 @@ async function cropPortrait(source, { x, y }) {
     .resize(640, 640, { withoutEnlargement: true }).jpeg({ quality: 88 }).toBuffer();
 }
 
+// Admin JSON writes must come from the admin UI: the custom header and JSON content type
+// cannot be sent cross-origin without a CORS preflight, which this server never grants.
+const fromAdminForm = req =>
+  req.headers['x-bookers-upload'] === '1' && Boolean(req.headers['content-type']?.startsWith('application/json'));
+
+// Picture-frame settings, in the same shape the admin page reads and the tablet receives.
+const frameLimits = {
+  activate_after: [30, 3600],
+  time_per_photo: [3, 60],
+};
+const frameChoices = {
+  photo_source: ['all', 'special'],
+  transition: ['crossfade', 'slide', 'none'],
+};
+
+// Merges a partial update into the current settings; returns null if any supplied value is invalid.
+export function frameSettingsInput(input, current) {
+  const frame = { ...current };
+  for (const [key, [min, max]] of Object.entries(frameLimits)) {
+    if (input[key] === undefined) continue;
+    const value = Number(input[key]);
+    if (!Number.isInteger(value) || value < min || value > max) return null;
+    frame[key] = value;
+  }
+  for (const [key, choices] of Object.entries(frameChoices)) {
+    if (input[key] === undefined) continue;
+    if (!choices.includes(input[key])) return null;
+    frame[key] = input[key];
+  }
+  return frame;
+}
 
 export function createSettingsController(settingsRepo, json, { callNumber = '' } = {}) {
   return async (req, res, url, session) => {
@@ -28,6 +59,7 @@ export function createSettingsController(settingsRepo, json, { callNumber = '' }
         displayName: bundle.displayName,
         callZPhotoVersion: bundle.callZPhotoVersion,
         theme: bundle.theme,
+        frame: bundle.frame,
         trip: bundle.trip,
       });
     }
@@ -44,9 +76,7 @@ export function createSettingsController(settingsRepo, json, { callNumber = '' }
 
     if (url.pathname === '/api/admin/settings' && req.method === 'POST') {
       if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
-      if (req.headers['x-bookers-upload'] !== '1' || !req.headers['content-type']?.startsWith('application/json')) {
-        return json(res, 400, { error: 'Use the admin settings form.' });
-      }
+      if (!fromAdminForm(req)) return json(res, 400, { error: 'Use the admin settings form.' });
       const input = await readObject(req);
       if (!input) return json(res, 400, { error: 'Invalid request.' });
 
@@ -72,6 +102,7 @@ export function createSettingsController(settingsRepo, json, { callNumber = '' }
 
     if (url.pathname === '/api/admin/members' && req.method === 'POST') {
       if (session.role !== 'admin') return json(res, 403, { error: 'Administrator access required.' });
+      if (!fromAdminForm(req)) return json(res, 400, { error: 'Use the admin settings form.' });
       const input = await readObject(req);
       if (!input?.name || typeof input.name !== 'string') return json(res, 400, { error: 'Enter a name for the family member.' });
       const member = settingsRepo.addMember(input.name.trim(), input.displayName || '', input.themeId ?? null);
@@ -175,16 +206,14 @@ export function createSettingsController(settingsRepo, json, { callNumber = '' }
     const frameMatch = url.pathname.match(/^\/api\/admin\/members\/(\d+)\/frame$/);
     if (frameMatch && session.role === 'admin') {
       const memberId = Number(frameMatch[1]);
-      if (req.method === 'GET') {
-        const frame = settingsRepo.getFrameSettings(memberId);
-        return frame ? json(res, 200, frame) : json(res, 404, { error: 'Member not found.' });
-      }
-      if (req.method === 'POST') {
-        const input = await readObject(req);
-        if (!input) return json(res, 400, { error: 'Invalid request.' });
-        const frame = settingsRepo.updateFrameSettings(memberId, input);
-        return json(res, 200, frame);
-      }
+      if (!['GET', 'POST'].includes(req.method)) return json(res, 404, { error: 'Page unavailable.' });
+      if (!settingsRepo.getMember(memberId)) return json(res, 404, { error: 'Member not found.' });
+      if (req.method === 'GET') return json(res, 200, settingsRepo.getFrameSettings(memberId));
+      if (!fromAdminForm(req)) return json(res, 400, { error: 'Use the admin settings form.' });
+      const input = await readObject(req);
+      const frame = input && frameSettingsInput(input, settingsRepo.getFrameSettings(memberId));
+      if (!frame) return json(res, 400, { error: 'Choose picture frame settings within the allowed ranges.' });
+      return json(res, 200, settingsRepo.updateFrameSettings(memberId, frame));
     }
 
     return json(res, 404, { error: 'Page unavailable.' });

@@ -538,14 +538,32 @@ let swipeTimer: number;
 let swipePausedUntil = 0;
 
 // --- Idle picture frame (M7) ---
-const idleTimeoutMs = 5 * 60 * 1000; // 5 minutes of inactivity
-const frameIntervalMs = 8000; // rotate every 8 seconds
+// Per-member settings from Admin → Picture Frame; these defaults apply until they load.
+type FrameSettings = { activate_after: number; time_per_photo: number; photo_source: 'all' | 'special'; transition: 'crossfade' | 'slide' | 'none' };
+const defaultFrame: FrameSettings = { activate_after: 300, time_per_photo: 8, photo_source: 'all', transition: 'crossfade' };
+const frameSettings = ref<FrameSettings>({ ...defaultFrame });
+function readFrameSettings(value: any): FrameSettings {
+  const within = (n: unknown, min: number, max: number, fallback: number) =>
+    Number.isInteger(n) && (n as number) >= min && (n as number) <= max ? n as number : fallback;
+  return {
+    activate_after: within(value?.activate_after, 30, 3600, defaultFrame.activate_after),
+    time_per_photo: within(value?.time_per_photo, 3, 60, defaultFrame.time_per_photo),
+    photo_source: value?.photo_source === 'special' ? 'special' : 'all',
+    transition: ['crossfade', 'slide', 'none'].includes(value?.transition) ? value.transition : defaultFrame.transition,
+  };
+}
+const idleTimeoutMs = computed(() => frameSettings.value.activate_after * 1000);
+const frameIntervalMs = computed(() => frameSettings.value.time_per_photo * 1000);
 const idle = ref(false);
 const frameIndex = ref(0);
 let idleTimer: number;
 let frameTimer: number;
 let wakeLock: WakeLockSentinel | null = null;
-const framePhotos = computed(() => photoUploads.value.length ? photoUploads.value : memories.filter(m => m.kind !== 'video'));
+const allFramePhotos = computed(() => photoUploads.value.length ? photoUploads.value : memories.filter(m => m.kind !== 'video'));
+const specialFramePhotos = computed(() => specialMemories.value.filter(m => m.kind !== 'video'));
+// "Special Memories only" falls back to all photos until a Special Delivery photo arrives, so the frame is never empty.
+const framePhotos = computed(() => frameSettings.value.photo_source === 'special' && specialFramePhotos.value.length
+  ? specialFramePhotos.value : allFramePhotos.value);
 const framePhoto = computed(() => framePhotos.value[frameIndex.value % framePhotos.value.length] ?? memories[0]);
 
 function resetIdleTimer() {
@@ -556,7 +574,7 @@ function resetIdleTimer() {
     idle.value = false;
     releaseWakeLock();
   }
-  idleTimer = window.setTimeout(enterIdle, idleTimeoutMs);
+  idleTimer = window.setTimeout(enterIdle, idleTimeoutMs.value);
 }
 
 function enterIdle() {
@@ -582,8 +600,14 @@ function startFrameRotation() {
   frameTimer = window.setInterval(() => {
     if (!idle.value || document.hidden) return;
     frameIndex.value = (frameIndex.value + 1) % framePhotos.value.length;
-  }, frameIntervalMs);
+  }, frameIntervalMs.value);
 }
+
+// Apply changed timings straight away instead of on the next idle cycle.
+watch(() => `${idleTimeoutMs.value}:${frameIntervalMs.value}`, () => {
+  if (idle.value) startFrameRotation();
+  else resetIdleTimer();
+});
 
 function exitIdle() {
   idle.value = false;
@@ -735,6 +759,7 @@ async function loadSettings() {
       displayName.value = data.displayName || '';
       callZPhotoVersion.value = data.callZPhotoVersion ?? null;
       theme.value = data.theme ?? null;
+      frameSettings.value = readFrameSettings(data.frame);
       if (data.trip) {
         tripDepartureDate.value = data.trip.departureDate || '';
         tripDestinationName.value = data.trip.destinationName || '';
@@ -1163,7 +1188,7 @@ onUnmounted(() => {
       @open="readNewDelivery" @dismiss="newDelivery = undefined" />
 
     <Transition name="frame-fade">
-      <div v-if="idle" class="idle-frame" role="presentation" aria-label="Picture frame — tap to return" @pointerdown.prevent="exitIdle">
+      <div v-if="idle" class="idle-frame" :data-transition="frameSettings.transition" role="presentation" aria-label="Picture frame — tap to return" @pointerdown.prevent="exitIdle">
         <img :key="framePhoto.image" :src="photo(framePhoto.image)" :alt="framePhoto.alt" />
         <footer class="frame-caption">
           <strong>{{ framePhoto.caption }}</strong>

@@ -65,6 +65,7 @@ const themes = ref<Theme[]>([]);
 const selectedMember = ref<number | null>(null);
 const frameSettings = ref<FrameSettings | null>(null);
 const frameSaving = ref(false);
+const frameError = ref('');
 type MemberTab = 'profile' | 'frame' | 'devices';
 const memberTab = ref<MemberTab>('profile');
 const addingMember = ref(false);
@@ -906,6 +907,7 @@ async function openMember(id: number) {
   selectedMember.value = id;
   memberTab.value = 'profile';
   frameSettings.value = null;
+  frameError.value = '';
   try {
     const response = await fetch(sitePath(`/api/admin/members/${id}/frame`));
     if (response.ok) frameSettings.value = await response.json();
@@ -914,16 +916,27 @@ async function openMember(id: number) {
 
 async function saveFrame() {
   if (!selectedMember.value || !frameSettings.value || frameSaving.value) return;
+  const memberId = selectedMember.value;
   frameSaving.value = true;
+  frameError.value = '';
   try {
-    const response = await fetch(sitePath(`/api/admin/members/${selectedMember.value}/frame`), {
+    const response = await fetch(sitePath(`/api/admin/members/${memberId}/frame`), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Bookers-Upload': '1' },
       body: JSON.stringify(frameSettings.value),
     });
-    if (response.ok) frameSettings.value = await response.json();
-  } catch { /* silent */ }
-  finally { frameSaving.value = false; }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Could not save picture frame settings.');
+    if (selectedMember.value === memberId) frameSettings.value = data;
+  } catch (failure) {
+    if (selectedMember.value !== memberId) return;
+    frameError.value = failure instanceof Error ? failure.message : 'Could not save picture frame settings.';
+    // Show what is actually saved, not the rejected edit.
+    const saved = await fetch(sitePath(`/api/admin/members/${memberId}/frame`)).catch(() => null);
+    if (saved?.ok && selectedMember.value === memberId) frameSettings.value = await saved.json();
+  } finally {
+    frameSaving.value = false;
+  }
 }
 
 async function addMember() {
@@ -934,7 +947,7 @@ async function addMember() {
   try {
     const response = await fetch(sitePath('/api/admin/members'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Bookers-Upload': '1' },
       body: JSON.stringify({ name }),
     });
     if (!response.ok) {
@@ -1704,6 +1717,7 @@ async function publish() {
             :options="framePhotoSourceOptions" :disabled="frameSaving" @update:model-value="saveFrame" />
           <AdminDropdown v-model="frameSettings.transition" label="Transition" show-label
             :options="frameTransitionOptions" :disabled="frameSaving" @update:model-value="saveFrame" />
+          <p v-if="frameError" class="admin-error" role="alert">{{ frameError }}</p>
         </section>
 
         <section v-else-if="memberTab === 'devices'" class="admin-section" role="tabpanel">
