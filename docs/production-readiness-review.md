@@ -319,6 +319,36 @@ retryable and verify stale temporary-file cleanup during operations.
 5. Confirm whether offline loading after a tablet restart is an operational
    requirement; the current app shell is not cached for offline use.
 
+## Owner Decision Record
+
+All proposed owner decisions were approved by the owner on 2026-12-19.
+
+| ID | Approved decision | Resolves |
+| --- | --- | --- |
+| GP-OD-01 | Operate a single application replica. No horizontal scaling required. | Owner decision 1; PR-L-02 |
+| GP-OD-02 | Validate the backup contents and persistent volume before restoration. | Owner decision 2; PR-M-05 |
+| GP-OD-03 | Require a valid production URL and prevent silently misconfigured Web Push. | Owner decision 3; PR-M-02 |
+| GP-OD-04 | Retain Render until Coolify deployment, data restoration and owner testing are successful. | Owner decision 4; PR-L-01 |
+| GP-OD-05 | Defer offline loading after tablet restarts. | Owner decision 5 |
+| GP-OD-06 | Accept interrupted video uploads requiring a retry. Document this limitation. | PR-L-02 |
+
+### Finding dispositions
+
+| Finding | Disposition |
+| --- | --- |
+| PR-M-01 | Corrected; awaiting independent re-review. |
+| PR-M-02 | Corrected per GP-OD-03; awaiting independent re-review. |
+| PR-M-03 | Corrected; awaiting independent re-review. |
+| PR-M-04 | Corrected; awaiting independent re-review. |
+| PR-M-05 | Corrected per GP-OD-02; awaiting independent re-review. |
+| PR-L-01 | Deferred until successful production cutover (GP-OD-04). |
+| PR-L-02 | Accepted operational limitation (GP-OD-01, GP-OD-06); documented. |
+
+The corrections, and the evidence for each, are in
+[production-readiness-remediation.md](./production-readiness-remediation.md).
+This record does not change the verdict above. Do not merge or deploy until
+the corrections have been independently approved.
+
 ## Production deployment recommendation
 
 Do not cut over or represent this implementation as production-approved yet.
