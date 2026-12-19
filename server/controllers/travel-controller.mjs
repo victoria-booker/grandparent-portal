@@ -1,3 +1,4 @@
+import { userAgent } from '../public-url.mjs';
 import { readObject } from '../read-json.mjs';
 import { placeTimezone } from '../family-time.mjs';
 
@@ -60,7 +61,7 @@ export function createTravelController(travelRepo, json, {
       endpoint.searchParams.set('layer', 'address');
       endpoint.searchParams.set('accept-language', 'en');
       const response = await fetch(endpoint, {
-        headers: { 'User-Agent': 'GrandparentPortal/1.0 (https://agent-platform-9iwa.onrender.com/grandparent-portal/)' },
+        headers: { 'User-Agent': userAgent() },
         signal: AbortSignal.timeout(7000),
       });
       if (!response.ok) throw new Error(`Place search returned ${response.status}`);

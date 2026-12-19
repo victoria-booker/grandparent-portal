@@ -1,0 +1,16 @@
+.git
+.github
+node_modules
+dist
+.bookers
+.env
+.env.*
+*.crt
+*.pem
+*.sqlite
+*.sqlite-*
+test
+docs
+Dockerfile
+.dockerignore
+render.yaml

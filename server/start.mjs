@@ -21,6 +21,7 @@ import { createTravelController } from './controllers/travel-controller.mjs';
 import { whatsappConfig } from './send-to-phone.mjs';
 import { phoneDelivery } from './send-to-phone.mjs';
 import { albumDownload } from './album-download.mjs';
+import { publicUrl } from './public-url.mjs';
 
 const root = new URL('../dist/', import.meta.url);
 const host = process.env.BOOKERS_HOST || '127.0.0.1';
@@ -31,6 +32,7 @@ const https = process.env.BOOKERS_HTTPS !== '0';
 if (!https && !['localhost', '127.0.0.1', '::1'].includes(host)) {
   throw new Error('Insecure HTTP is available only on the local machine.');
 }
+publicUrl(); // Fail at startup, not on first use, if BOOKERS_PUBLIC_URL is malformed.
 
 // --- Database and repositories ---
 const dbPath = process.env.BOOKERS_PHOTO_DB || '.bookers/photos.sqlite';
@@ -102,6 +104,22 @@ async function serve(req, res) {
   stream.pipe(res);
 }
 
+// --- Health check (unauthenticated, for the hosting platform) ---
+function health(req, res) {
+  if (!['GET', 'HEAD'].includes(req.method)) return notFound(res);
+  let ok = false;
+  try {
+    ok = db.prepare('SELECT 1 AS ok').get()?.ok === 1;
+  } catch (error) {
+    console.error('Health check failed:', error);
+  }
+  const body = JSON.stringify({ status: ok ? 'ok' : 'unavailable' });
+  res.writeHead(ok ? 200 : 503, {
+    'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store',
+  });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
 // --- Request routing ---
 async function handleApi(req, res) {
   const url = new URL(req.url ?? '/', 'http://localhost');
@@ -161,6 +179,8 @@ async function handleApi(req, res) {
 const server = createServer((req, res) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'same-origin');
+  const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+  if (pathname === '/health' || (base && pathname === base + '/health')) return health(req, res);
   if (base) {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === base) {

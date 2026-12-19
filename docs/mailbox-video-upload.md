@@ -4,7 +4,7 @@ Special Delivery uploads use authenticated 2 MiB chunks to avoid sending the ent
 
 ## Deployment requirement
 
-Render’s native Node runtime already provides FFmpeg (see https://render.com/docs/native-runtimes). Confirm FFprobe and the supported encoders in the runtime. For other hosts, install FFmpeg **and** FFprobe on the machine running the Node server before using automatic compression. The installed FFmpeg build must include the libx264 and AAC encoders.
+The Docker image used for the standalone Coolify deployment installs FFmpeg and FFprobe (Debian packages, with libx264 and AAC); see [deployment-coolify.md](deployment-coolify.md). Render’s native Node runtime already provides FFmpeg (see https://render.com/docs/native-runtimes). Confirm FFprobe and the supported encoders in the runtime. For other hosts, install FFmpeg **and** FFprobe on the machine running the Node server before using automatic compression. The installed FFmpeg build must include the libx264 and AAC encoders.
 
 - Ubuntu/Debian: `sudo apt-get install ffmpeg`
 - macOS with Homebrew: `brew install ffmpeg`

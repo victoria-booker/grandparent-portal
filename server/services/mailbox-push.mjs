@@ -1,7 +1,7 @@
 import { createPrivateKey, generateKeyPairSync, sign } from 'node:crypto';
+import { publicUrl } from '../public-url.mjs';
 
 const deliveryTtlSeconds = 3600;
-const defaultContact = 'https://agent-platform-9iwa.onrender.com/grandparent-portal/';
 
 export function pushEndpointUrl(endpoint) {
   if (typeof endpoint !== 'string' || endpoint.length > 2048) return null;
@@ -28,7 +28,7 @@ function pushAuthorization(url, credentials, contact) {
   const claims = encodeClaims({
     aud: url.origin,
     exp: Math.floor(Date.now() / 1000) + deliveryTtlSeconds,
-    sub: contact,
+    ...(contact ? { sub: contact } : {}),
   });
   const token = header + '.' + claims;
   const signature = sign('sha256', Buffer.from(token), {
@@ -38,7 +38,7 @@ function pushAuthorization(url, credentials, contact) {
   return `vapid t=${token}.${signature}, k=${credentials.publicKey}`;
 }
 
-export function createMailboxPush(repository, contact = process.env.BOOKERS_PUSH_SUBJECT || defaultContact) {
+export function createMailboxPush(repository, contact = process.env.BOOKERS_PUSH_SUBJECT?.trim() || publicUrl()) {
   function credentials() {
     let storedKey = repository.getKey();
     if (!storedKey) {
