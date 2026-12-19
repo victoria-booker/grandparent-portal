@@ -25,7 +25,7 @@ function freePort() {
 
 /** Creates a database in the old flat-column shape (before photo_recipients). */
 
-export async function startApp({ prepare } = {}) {
+export async function startApp({ prepare, env = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'bookers-test-'));
   const db = join(dir, 'photos.sqlite');
   prepare?.(db);
@@ -35,7 +35,7 @@ export async function startApp({ prepare } = {}) {
 
   const port = await freePort();
   const child = spawn(process.execPath, [join(root, 'server/start.mjs')], {
-    env: { ...process.env, PORT: String(port), BOOKERS_HOST: '127.0.0.1', BOOKERS_HTTPS: '0', BOOKERS_PHOTO_DB: db, BOOKERS_BASE_PATH: '' },
+    env: { ...process.env, PORT: String(port), BOOKERS_HOST: '127.0.0.1', BOOKERS_HTTPS: '0', BOOKERS_PHOTO_DB: db, BOOKERS_BASE_PATH: '', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';

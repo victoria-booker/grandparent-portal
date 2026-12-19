@@ -59,6 +59,7 @@ The image already sets `PORT=4173`, `BOOKERS_HOST=0.0.0.0`, `BOOKERS_HTTPS=1`, `
 | Variable | Required | Value / purpose |
 | --- | --- | --- |
 | `BOOKERS_PUBLIC_URL` | **Yes** | `https://gp-portal.bboperators.com`. Used as the contact address in push notifications (Apple requires one) and in the place-search User-Agent. The server refuses to start if this is missing or not a plain `https://` URL whenever it listens beyond the local machine, which it always does in this image (GP-OD-03). |
+| `BOOKERS_CLIENT_IP_HEADER` | **Yes** | `cf-connecting-ip`. Cloudflare puts each visitor's address in this header, so a visitor who keeps entering wrong passwords or codes is limited without locking out everyone else. The header is trusted only on connections from Coolify's proxy (loopback or private-network addresses), never from a client connecting directly. Without it, every visitor shares one limit, and the server logs a warning at startup. |
 | `BOOKERS_BASE_PATH` | No | Leave **unset**. The portal is served from the root of its own domain. |
 | `BOOKERS_YCLOUD_API_KEY`, `BOOKERS_YCLOUD_SENDER` | For WhatsApp | Copy from the current host. Mark the API key as a secret. |
 | `BOOKERS_WHATSAPP_ACCESS_TOKEN`, `BOOKERS_WHATSAPP_PHONE_NUMBER_ID`, `BOOKERS_WHATSAPP_API_VERSION`, `BOOKERS_WHATSAPP_PHOTO_TEMPLATE`, `BOOKERS_WHATSAPP_ALERT_TEMPLATE`, `BOOKERS_WHATSAPP_ALERT_PROFILE`, `BOOKERS_WHATSAPP_RECIPIENT_V`, `BOOKERS_WHATSAPP_RECIPIENT_C` | For WhatsApp | Copy whichever are set on the current host. Mark tokens as secrets. |
@@ -70,7 +71,7 @@ None of these are needed at build time, so leave "Build Variable" unticked.
 
 ### Cloudflare tunnel
 
-Route the public hostname `gp-portal.bboperators.com` on the existing `bbo-server` tunnel to Coolify's proxy, the same way as the other applications on that server (normally service `http://localhost:80`). Cloudflare handles visitor HTTPS, and the hop from the tunnel to Coolify is HTTP.
+Route the public hostname `gp-portal.bboperators.com` on the existing `bbo-server` tunnel to Coolify's proxy, the same way as the other applications on that server (normally service `http://localhost:80`). Cloudflare handles visitor HTTPS, and the hop from the tunnel to Coolify is HTTP. Keep the server's ports 80 and 443 closed to the internet so all traffic arrives through the tunnel. Cloudflare then always sets `cf-connecting-ip` itself, and a visitor can't supply their own.
 
 ## First deployment
 

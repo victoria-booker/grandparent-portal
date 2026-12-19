@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { derive } from '../db/session-repo.mjs';
 import { json } from '../http-utils.mjs';
+import { clientAddress } from '../client-address.mjs';
 
 const cookie = 'bookers_session';
 
@@ -131,7 +132,8 @@ export function createSessionController(repo, options) {
       for (const [key, entry] of attempts) {
         if (entry.expires <= now) attempts.delete(key);
       }
-      const key = req.socket.remoteAddress ?? 'local';
+      // Per visitor, not per proxy: see client-address.mjs and BOOKERS_CLIENT_IP_HEADER.
+      const key = clientAddress(req, options.clientIpHeader);
       const entry = attempts.get(key) ?? { count: 0, expires: now + 10 * 60 * 1000 };
       if (entry.count >= 12) return json(res, 429, { error: 'Too many attempts. Try again in a few minutes.' });
       entry.count++;

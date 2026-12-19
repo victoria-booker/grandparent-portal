@@ -22,6 +22,7 @@ import { whatsappConfig } from './send-to-phone.mjs';
 import { phoneDelivery } from './send-to-phone.mjs';
 import { albumDownload } from './album-download.mjs';
 import { publicUrl, pushContact } from './public-url.mjs';
+import { clientIpHeader } from './client-address.mjs';
 
 const root = new URL('../dist/', import.meta.url);
 const host = process.env.BOOKERS_HOST || '127.0.0.1';
@@ -40,6 +41,10 @@ if (!['localhost', '127.0.0.1', '::1'].includes(host) && !siteUrl) {
   throw new Error('Set BOOKERS_PUBLIC_URL to the portal\'s public https:// address.');
 }
 if (!contact) console.warn('Delivery alerts are off: set BOOKERS_PUBLIC_URL to turn them on.');
+const ipHeader = clientIpHeader();
+if (!ipHeader && !['localhost', '127.0.0.1', '::1'].includes(host)) {
+  console.warn('Sign-in limits use each connection\'s address. Behind a reverse proxy, set BOOKERS_CLIENT_IP_HEADER.');
+}
 
 // --- Database and repositories ---
 const dbPath = process.env.BOOKERS_PHOTO_DB || '.bookers/photos.sqlite';
@@ -56,7 +61,7 @@ const commentRepo = createCommentRepository(db);
 
 // --- Controllers ---
 const cookiePath = base ? base + '/' : '/';
-const sessionCtrl = createSessionController(sessionRepo, { https, cookiePath });
+const sessionCtrl = createSessionController(sessionRepo, { https, cookiePath, clientIpHeader: ipHeader });
 const photoCtrl = createPhotoController(photoRepo, travelRepo, settingsRepo, commentRepo, json, mailboxRepo);
 const settingsCtrl = createSettingsController(settingsRepo, json, {
   callNumber: process.env.BOOKERS_YCLOUD_SENDER?.trim() || '',
