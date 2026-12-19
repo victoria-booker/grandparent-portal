@@ -120,20 +120,23 @@ jobs:
       - name: Restore refuses while the application runs, for an unknown volume, and for a bad archive
         run: |
           set -u
+          check() { echo "::error::$1"; exit 1; }
+          if sh scripts/coolify-restore.sh fixture/good.tgz gp-data gp-portal:ci; then check "restore ran while the application was running"; fi
+          docker stop gp >/dev/null && docker rm gp >/dev/null
+          # Checksum after the stop: a clean shutdown checkpoints the WAL into photos.sqlite.
           sha_before=$(docker run --rm -v gp-data:/data:ro --entrypoint sha256sum gp-portal:ci /data/photos.sqlite)
-          if sh scripts/coolify-restore.sh fixture/good.tgz gp-data gp-portal:ci; then echo "ran while app was running"; exit 1; fi
-          docker stop gp && docker rm gp
-          if sh scripts/coolify-restore.sh fixture/good.tgz gp-dataa gp-portal:ci; then echo "accepted unknown volume"; exit 1; fi
-          if docker volume inspect gp-dataa >/dev/null 2>&1; then echo "created a stray volume"; exit 1; fi
-          if sh scripts/coolify-restore.sh fixture/missing-media.tgz gp-data gp-portal:ci; then echo "accepted incomplete backup"; exit 1; fi
+          if sh scripts/coolify-restore.sh fixture/good.tgz gp-dataa gp-portal:ci; then check "restore accepted an unknown volume"; fi
+          if docker volume inspect gp-dataa >/dev/null 2>&1; then check "restore created a stray volume"; fi
+          if sh scripts/coolify-restore.sh fixture/missing-media.tgz gp-data gp-portal:ci; then check "restore accepted an incomplete backup"; fi
           sha_after=$(docker run --rm -v gp-data:/data:ro --entrypoint sha256sum gp-portal:ci /data/photos.sqlite)
-          [ "$sha_before" = "$sha_after" ] || { echo "volume changed by a refused restore"; exit 1; }
+          [ "$sha_before" = "$sha_after" ] || check "a refused restore changed the volume"
+          ls fixture/gp-pre-restore-*.tgz 2>/dev/null && check "a refused restore wrote a pre-restore archive"
           echo "All refusals left the volume unchanged"
 
       - name: Restore rehearsal
         run: |
           set -eu
-          sh scripts/coolify-restore.sh fixture/good.tgz gp-data gp-portal:ci
+          sh scripts/coolify-restore.sh fixture/good.tgz gp-data gp-portal:ci || { echo "::error::restore of a good backup failed"; exit 1; }
           ls fixture/gp-pre-restore-*.tgz
           tar tzf fixture/gp-pre-restore-*.tgz | grep -q photos.sqlite
           docker run -d --name gp -v gp-data:/data -p 4173:4173 \
