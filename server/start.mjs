@@ -21,7 +21,7 @@ import { createTravelController } from './controllers/travel-controller.mjs';
 import { whatsappConfig } from './send-to-phone.mjs';
 import { phoneDelivery } from './send-to-phone.mjs';
 import { albumDownload } from './album-download.mjs';
-import { publicUrl } from './public-url.mjs';
+import { publicUrl, pushContact } from './public-url.mjs';
 
 const root = new URL('../dist/', import.meta.url);
 const host = process.env.BOOKERS_HOST || '127.0.0.1';
@@ -32,7 +32,14 @@ const https = process.env.BOOKERS_HTTPS !== '0';
 if (!https && !['localhost', '127.0.0.1', '::1'].includes(host)) {
   throw new Error('Insecure HTTP is available only on the local machine.');
 }
-publicUrl(); // Fail at startup, not on first use, if BOOKERS_PUBLIC_URL is malformed.
+// GP-OD-03: a portal reachable from other devices must know its public https:// address,
+// so Web Push is never left silently misconfigured. Malformed values fail here, not on first use.
+const siteUrl = publicUrl();
+const contact = pushContact();
+if (!['localhost', '127.0.0.1', '::1'].includes(host) && !siteUrl) {
+  throw new Error('Set BOOKERS_PUBLIC_URL to the portal\'s public https:// address.');
+}
+if (!contact) console.warn('Delivery alerts are off: set BOOKERS_PUBLIC_URL to turn them on.');
 
 // --- Database and repositories ---
 const dbPath = process.env.BOOKERS_PHOTO_DB || '.bookers/photos.sqlite';
@@ -54,7 +61,7 @@ const photoCtrl = createPhotoController(photoRepo, travelRepo, settingsRepo, com
 const settingsCtrl = createSettingsController(settingsRepo, json, {
   callNumber: process.env.BOOKERS_YCLOUD_SENDER?.trim() || '',
 });
-const mailboxPush = createMailboxPush(mailboxPushRepo);
+const mailboxPush = createMailboxPush(mailboxPushRepo, contact);
 const mailboxPushCtrl = createMailboxPushController(mailboxPushRepo, mailboxPush, json);
 const mailboxCtrl = createMailboxController(mailboxRepo, json, mailboxPush.notify, commentRepo, settingsRepo);
 const travelCtrl = createTravelController(travelRepo, json, {

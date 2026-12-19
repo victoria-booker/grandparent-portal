@@ -1,5 +1,5 @@
 import { createPrivateKey, generateKeyPairSync, sign } from 'node:crypto';
-import { publicUrl } from '../public-url.mjs';
+import { pushContact } from '../public-url.mjs';
 
 const deliveryTtlSeconds = 3600;
 
@@ -28,7 +28,7 @@ function pushAuthorization(url, credentials, contact) {
   const claims = encodeClaims({
     aud: url.origin,
     exp: Math.floor(Date.now() / 1000) + deliveryTtlSeconds,
-    ...(contact ? { sub: contact } : {}),
+    sub: contact,
   });
   const token = header + '.' + claims;
   const signature = sign('sha256', Buffer.from(token), {
@@ -38,7 +38,10 @@ function pushAuthorization(url, credentials, contact) {
   return `vapid t=${token}.${signature}, k=${credentials.publicKey}`;
 }
 
-export function createMailboxPush(repository, contact = process.env.BOOKERS_PUSH_SUBJECT?.trim() || publicUrl()) {
+// Without a contact, push is disabled outright rather than sending tokens that push services reject.
+export function createMailboxPush(repository, contact = pushContact()) {
+  const enabled = Boolean(contact);
+
   function credentials() {
     let storedKey = repository.getKey();
     if (!storedKey) {
@@ -73,9 +76,11 @@ export function createMailboxPush(repository, contact = process.env.BOOKERS_PUSH
   }
 
   return {
+    enabled,
     publicKey: () => credentials().publicKey,
 
     async notify(recipients) {
+      if (!enabled) return;
       const now = Date.now();
       repository.removeExpiredDevices(now);
       const devices = repository.activeDevices(now).filter(device => recipients.includes(String(device.subject)));

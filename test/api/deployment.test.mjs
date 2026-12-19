@@ -7,10 +7,47 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, describe, it } from 'node:test';
 import { openDatabase } from '../../server/access.mjs';
-import { publicUrl, userAgent } from '../../server/public-url.mjs';
+import { publicUrl, pushContact, userAgent } from '../../server/public-url.mjs';
 import { startApp } from '../helpers/server.mjs';
 
 const backupScript = fileURLToPath(new URL('../../server/backup.mjs', import.meta.url));
+const startScript = fileURLToPath(new URL('../../server/start.mjs', import.meta.url));
+
+// Runs the production server with only the given BOOKERS_* settings; returns its exit status and output.
+function startWith(settings, t) {
+  const dir = mkdtempSync(join(tmpdir(), 'bookers-start-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('BOOKERS_')));
+  return spawnSync(process.execPath, [startScript], {
+    env: { ...env, PORT: '0', BOOKERS_PHOTO_DB: join(dir, 'photos.sqlite'), ...settings }, encoding: 'utf8', timeout: 10000,
+  });
+}
+
+describe('production configuration (GP-OD-03)', () => {
+  it('refuses to start when reachable from other devices without BOOKERS_PUBLIC_URL', t => {
+    const result = startWith({ BOOKERS_HOST: '0.0.0.0', BOOKERS_HTTPS: '1' }, t);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Set BOOKERS_PUBLIC_URL/);
+  });
+
+  it('refuses to start with a push subject alone, because the public URL is still required', t => {
+    const result = startWith({ BOOKERS_HOST: '0.0.0.0', BOOKERS_HTTPS: '1', BOOKERS_PUSH_SUBJECT: 'mailto:family@example.com' }, t);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Set BOOKERS_PUBLIC_URL/);
+  });
+
+  it('refuses to start with a malformed public URL or push subject, even locally', t => {
+    for (const settings of [
+      { BOOKERS_PUBLIC_URL: 'http://portal.example.com' },
+      { BOOKERS_PUBLIC_URL: 'https://portal.example.com', BOOKERS_PUSH_SUBJECT: 'family@example.com' },
+      { BOOKERS_PUBLIC_URL: 'nonsense', BOOKERS_PUSH_SUBJECT: 'mailto:family@example.com' },
+    ]) {
+      const result = startWith({ BOOKERS_HOST: '127.0.0.1', BOOKERS_HTTPS: '0', ...settings }, t);
+      assert.notEqual(result.status, 0, JSON.stringify(settings));
+      assert.match(result.stderr, /Set BOOKERS_(PUBLIC_URL|PUSH_SUBJECT)/, JSON.stringify(settings));
+    }
+  });
+});
 
 describe('database snapshot script', () => {
   it('copies committed data into a standalone file and refuses to overwrite', t => {
@@ -67,6 +104,16 @@ describe('public URL configuration', () => {
     assert.equal(publicUrl({ BOOKERS_PUBLIC_URL: 'https://portal.example.com' }), 'https://portal.example.com/');
     assert.equal(publicUrl({ BOOKERS_PUBLIC_URL: ' https://example.com/family// ' }), 'https://example.com/family/');
     assert.equal(userAgent({ BOOKERS_PUBLIC_URL: 'https://portal.example.com' }), 'GrandparentPortal/1.0 (https://portal.example.com/)');
+  });
+
+  it('uses a valid push subject, otherwise the public URL, as the push contact', () => {
+    assert.equal(pushContact({}), '');
+    assert.equal(pushContact({ BOOKERS_PUBLIC_URL: 'https://portal.example.com' }), 'https://portal.example.com/');
+    assert.equal(pushContact({ BOOKERS_PUBLIC_URL: 'https://portal.example.com', BOOKERS_PUSH_SUBJECT: 'mailto:family@example.com' }), 'mailto:family@example.com');
+    assert.equal(pushContact({ BOOKERS_PUSH_SUBJECT: 'https://example.com/contact' }), 'https://example.com/contact');
+    for (const bad of ['family@example.com', 'mailto:', 'mailto:nobody', 'http://example.com', 'ftp://example.com']) {
+      assert.throws(() => pushContact({ BOOKERS_PUSH_SUBJECT: bad }), /BOOKERS_PUSH_SUBJECT/, bad);
+    }
   });
 
   it('rejects addresses that are not plain https URLs', () => {

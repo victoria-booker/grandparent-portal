@@ -12,7 +12,7 @@ test('push is scoped to active paired recipients and sends a signed request with
   t.after(() => db.close());
   db.exec('CREATE TABLE sessions (hash TEXT PRIMARY KEY, role TEXT, subject TEXT, expires INTEGER)');
   const repository = createMailboxPushRepository(db);
-  const push = createMailboxPush(repository);
+  const push = createMailboxPush(repository, 'https://portal.example.com/');
   const handlePush = createMailboxPushController(repository, push, (_, status, data) => ({ status, data }));
   const request = (method, token, input) => Object.assign(Readable.from(input ? [JSON.stringify(input)] : []), {
     method, headers: { cookie: 'bookers_session=' + token, 'x-bookers-action': '1' },
@@ -45,10 +45,32 @@ test('push is scoped to active paired recipients and sends a signed request with
   assert.equal(key, auth.data.publicKey);
   const [header, claims, signature] = jwt.split('.');
   assert.equal(JSON.parse(Buffer.from(claims, 'base64url')).aud, url.origin);
+  assert.equal(JSON.parse(Buffer.from(claims, 'base64url')).sub, 'https://portal.example.com/');
   assert.ok(verify('sha256', Buffer.from(header + '.' + claims), {
     key: publicKey, dsaEncoding: 'ieee-p1363',
   }, Buffer.from(signature, 'base64url')));
   db.exec('DELETE FROM sessions');
   await push.notify(['1']);
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('without a contact address push is reported as off and sends nothing', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec('CREATE TABLE sessions (hash TEXT PRIMARY KEY, role TEXT, subject TEXT, expires INTEGER)');
+  const repository = createMailboxPushRepository(db);
+  const push = createMailboxPush(repository, '');
+  assert.equal(push.enabled, false);
+  const handlePush = createMailboxPushController(repository, push, (_, status, data) => ({ status, data }));
+  const token = 'b'.repeat(64);
+  const request = method => Object.assign(Readable.from([]), { method, headers: { cookie: 'bookers_session=' + token, 'x-bookers-action': '1' } });
+  const tablet = { role: 'tablet', subject: '1' };
+  assert.equal((await handlePush(request('GET'), null, tablet)).status, 503);
+  assert.equal((await handlePush(request('POST'), null, tablet)).status, 503);
+  db.prepare('INSERT INTO mailbox_push_devices (endpoint, session_hash) VALUES (?, ?)').run('https://fcm.googleapis.com/fcm/send/x', 'h');
+  db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run('h', 'tablet', '1', Date.now() + 60_000);
+  assert.equal(repository.activeDevices(Date.now()).length, 1, 'an enabled push service would notify this device');
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 201 }));
+  await push.notify(['1']);
+  assert.equal(fetch.mock.callCount(), 0);
 });

@@ -58,11 +58,11 @@ The image already sets `PORT=4173`, `BOOKERS_HOST=0.0.0.0`, `BOOKERS_HTTPS=1`, `
 
 | Variable | Required | Value / purpose |
 | --- | --- | --- |
-| `BOOKERS_PUBLIC_URL` | **Yes** | `https://gp-portal.bboperators.com`. Used as the contact address in push notifications (Apple requires one) and in the place-search User-Agent. The server refuses to start if it is not a plain `https://` URL. |
+| `BOOKERS_PUBLIC_URL` | **Yes** | `https://gp-portal.bboperators.com`. Used as the contact address in push notifications (Apple requires one) and in the place-search User-Agent. The server refuses to start if this is missing or not a plain `https://` URL whenever it listens beyond the local machine, which it always does in this image (GP-OD-03). |
 | `BOOKERS_BASE_PATH` | No | Leave **unset**. The portal is served from the root of its own domain. |
 | `BOOKERS_YCLOUD_API_KEY`, `BOOKERS_YCLOUD_SENDER` | For WhatsApp | Copy from the current host. Mark the API key as a secret. |
 | `BOOKERS_WHATSAPP_ACCESS_TOKEN`, `BOOKERS_WHATSAPP_PHONE_NUMBER_ID`, `BOOKERS_WHATSAPP_API_VERSION`, `BOOKERS_WHATSAPP_PHOTO_TEMPLATE`, `BOOKERS_WHATSAPP_ALERT_TEMPLATE`, `BOOKERS_WHATSAPP_ALERT_PROFILE`, `BOOKERS_WHATSAPP_RECIPIENT_V`, `BOOKERS_WHATSAPP_RECIPIENT_C` | For WhatsApp | Copy whichever are set on the current host. Mark tokens as secrets. |
-| `BOOKERS_PUSH_SUBJECT` | No | Overrides the push contact (`mailto:` or `https:`). Defaults to `BOOKERS_PUBLIC_URL`. |
+| `BOOKERS_PUSH_SUBJECT` | No | Overrides the push contact. Must be a `mailto:` address or an `https://` URL, or the server refuses to start. Defaults to `BOOKERS_PUBLIC_URL`. It does not replace `BOOKERS_PUBLIC_URL`, which is still required. |
 | `BOOKERS_GEOCODER_URL`, `BOOKERS_MAP_TILES`, `BOOKERS_MAP_ATTRIBUTION` | No | Only if the current host overrides the map defaults. |
 | `BOOKERS_FFMPEG`, `BOOKERS_FFPROBE` | No | Not needed: FFmpeg and FFprobe are installed in the image. |
 
@@ -100,7 +100,9 @@ Suggested order:
 4. Re-pair the tablets.
 5. Retire Render: suspend the Render service, delete the `RENDER_DEPLOY_HOOK` repository secret, then remove `render.yaml` and `.github/workflows/deploy.yml` in a follow-up pull request. Until then, every push to `main` still deploys to Render as well.
 
-Merging this change also deploys it to Render. Set `BOOKERS_PUBLIC_URL` on Render too, to keep push notifications to Apple devices working there until cutover.
+**Before merging:** merging also deploys to Render, which stays live until cutover (GP-OD-04). Render listens beyond the local machine, so the new version refuses to start there unless `BOOKERS_PUBLIC_URL` is set on the Render service. Set it to the Render service's own current public address first. If it is missing, Render keeps serving the previous version and reports the deploy as failed.
+
+When run locally without a public URL (for example `npm run dev`), the portal starts but delivery alerts are off. Turning them on reports "Delivery alerts are not set up on this server", and nothing is sent.
 
 ## Restoring data
 
