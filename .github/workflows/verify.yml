@@ -35,8 +35,8 @@ jobs:
         run: |
           set -o pipefail
           npm run test:e2e 2>&1 | tee e2e.log
-      - name: Report failing tests as annotations
-        if: failure()
+      - name: Report test totals and failures as annotations
+        if: always()
         run: node .github/scripts/annotate-failures.mjs api.log e2e.log
 
   container:

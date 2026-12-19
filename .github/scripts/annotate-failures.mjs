@@ -6,6 +6,8 @@ const encode = text => text.replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/
 let emitted = 0;
 for (const file of process.argv.slice(2).filter(existsSync)) {
   const lines = readFileSync(file, 'utf8').replace(/\x1b\[[0-9;]*m/g, '').split('\n');
+  const totals = lines.filter(line => /^ℹ (tests|pass|fail|cancelled|skipped) \d+/.test(line)).map(line => line.slice(2)).join(', ');
+  if (totals) console.log(`::notice title=${file} totals::${totals}`);
   const start = lines.findIndex(line => line.includes('failing tests:'));
   if (start < 0) continue;
   const blocks = [];
